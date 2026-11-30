@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Download, PenLine, Printer, Trash2 } from 'lucide-react';
+import { Download, Pencil, PenLine, Printer, Trash2 } from 'lucide-react';
 import { askConfirm } from '../../lib/dialogs';
 import { supabase } from '../../supabaseClient';
 import { styles } from '../../lib/uiStyles';
 import Modal from '../../components/Modal';
-import { answerText } from '../../components/EventFormFields';
+import { answerText, FormQuestions } from '../../components/EventFormFields';
 import { PrintPortal } from '../invoices/InvoicePreview';
 
 // Answers to an event's sign-up form, one row per family sign-up, with the
@@ -18,6 +18,7 @@ export default function EventResponses({ event: e, students, rows: extRows, setR
   const rows = extSetRows ? extRows : ownRows;
   const setRows = extSetRows || setOwnRows;
   const [open, setOpen] = useState(null);
+  const [editing, setEditing] = useState(null);
   const form = Array.isArray(e.form) ? e.form : [];
   const load = () =>
     supabase
@@ -108,7 +109,9 @@ export default function EventResponses({ event: e, students, rows: extRows, setR
                         {r.signer_name && <div style={{ fontSize: 12.5, color: 'var(--dp-ink-soft)' }}>{r.signer_name}</div>}
                       </td>
                     )}
-                    <td style={{ textAlign: 'right' }}>
+                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                      {r.edited_at && <div style={{ fontSize: 11.5, color: 'var(--dp-ink-faint)', marginBottom: 3 }}>Edited by you</div>}
+                      {form.length > 0 && <button className="dp-btn" style={{ padding: 5, marginRight: 4 }} aria-label="Edit answers" title="Edit these answers" onClick={() => setEditing(r)}><Pencil size={13} /></button>}
                       <button className="dp-btn dp-btn-danger" style={{ padding: 5 }} aria-label="Delete answers" title="Delete these answers" onClick={() => remove(r)}><Trash2 size={13} /></button>
                     </td>
                   </tr>
@@ -120,9 +123,48 @@ export default function EventResponses({ event: e, students, rows: extRows, setR
           </table>
         </div>
       )}
+      {editing && (
+        <EditAnswers
+          form={form}
+          r={editing}
+          kids={kidsOf(editing)}
+          onClose={() => setEditing(null)}
+          onSaved={(row) => { setRows((list) => list.map((x) => (x.id === row.id ? row : x))); setEditing(null); }}
+        />
+      )}
       {open && <SignedForm event={e} form={form} r={open} kids={kidsOf(open)} onClose={() => setOpen(null)} />}
     </div>
     </>
+  );
+}
+
+// The dojang fixes a family's answers (e.g. a parent asked to change their dish).
+function EditAnswers({ form, r, kids, onClose, onSaved }) {
+  const [answers, setAnswers] = useState(() => JSON.parse(JSON.stringify(r.answers || {})));
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  async function save() {
+    setBusy(true); setErr('');
+    const edited_at = new Date().toISOString();
+    const { error } = await supabase.from('event_responses').update({ answers, edited_at }).eq('id', r.id);
+    setBusy(false);
+    if (error) return setErr('Could not save. Please try again.');
+    onSaved({ ...r, answers, edited_at });
+  }
+  return (
+    <Modal
+      title={`Edit answers — ${kids.map((k) => k.name).join(', ') || 'Family'}`}
+      maxWidth={620}
+      onClose={onClose}
+      footer={<><button className="dp-btn" onClick={onClose}>Cancel</button><button className="dp-btn dp-btn-primary" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button></>}
+    >
+      <p style={{ fontSize: 13, color: 'var(--dp-ink-soft)', margin: '0 0 4px' }}>
+        Changes show right away in the list, the summary and what other families see. The family's sign-up and invoice don't change.
+        {r.signature_data ? ' The signed form will note that the dojang edited the answers.' : ''}
+      </p>
+      <FormQuestions form={form} kids={kids} answers={answers} onChange={setAnswers} />
+      {err && <p style={{ color: 'var(--dp-danger)', fontSize: 13, margin: '8px 0 0' }}>{err}</p>}
+    </Modal>
   );
 }
 
@@ -159,6 +201,7 @@ function SignedBody({ e, form, r, kids }) {
           <div style={{ fontSize: 13 }}>
             <div><b>{r.signer_name}</b></div>
             <div style={{ color: 'var(--dp-ink-soft)' }}>Signed {when(r.signed_at)}</div>
+            {r.edited_at && <div style={{ color: 'var(--dp-ink-soft)' }}>Answers edited by the dojang {when(r.edited_at)}</div>}
           </div>
         </div>
       </div>
