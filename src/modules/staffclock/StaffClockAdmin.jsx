@@ -473,6 +473,7 @@ function ScheduleTab({ employees, colorMap }) {
   const [unavail, setUnavail] = useState([])
   const [unavailOpen, setUnavailOpen] = useState(false)
   const [copyOpen, setCopyOpen] = useState(false)
+  const [capturing, setCapturing] = useState(false) // hides "Can't" marks while taking the emailed picture
   const nameById = useMemo(() => Object.fromEntries(employees.map((e) => [e.id, e.name])), [employees])
 
   // Presets = the shift times used most in the last 3 months (plus the usual ones).
@@ -531,7 +532,7 @@ function ScheduleTab({ employees, colorMap }) {
   const blockedFor = (empId, dateStr) => timeOff.find((t) => t.employee_id === empId && t.date === dateStr)
   const eventsFor = (dateStr) => events.filter((e) => e.date === dateStr)
   const isHoliday = (dateStr) => events.some((e) => e.date === dateStr && e.type === 'holiday')
-  const unavailFor = (empId, dateStr) => unavail.find((r) => r.employee_id === empId && ruleCovers(r, dateStr))
+  const unavailFor = (empId, dateStr) => !capturing && unavail.find((r) => r.employee_id === empId && ruleCovers(r, dateStr))
   // Ask again before putting someone on a day they said they can't work.
   const okToSchedule = async (emp, dateStr) => {
     const rule = unavailFor(emp.id, dateStr)
@@ -738,7 +739,10 @@ function ScheduleTab({ employees, colorMap }) {
     setEmailSending(true)
     setEmailResult('')
     try {
+      setCapturing(true)
+      await new Promise((r) => setTimeout(r, 60))
       const canvas = await html2canvas(gridRef.current, { backgroundColor: '#F5F3EE', scale: 2 })
+      setCapturing(false)
       const dataUrl = canvas.toDataURL('image/png')
       const base64 = dataUrl.split(',')[1]
       const monthLabel = monthBase.toLocaleString('en-US', { month: 'long' })
@@ -757,6 +761,7 @@ function ScheduleTab({ employees, colorMap }) {
     } catch (e) {
       setEmailResult('Could not send the schedule email. Please try again.')
     }
+    setCapturing(false)
     setEmailSending(false)
   }
 
@@ -1320,6 +1325,8 @@ function ScheduleCopyModal({ employees, startMonth, onClose }) {
   const [copied, setCopied] = useState('')
   const [ym, setYm] = useState({ y: startMonth.getFullYear(), m: startMonth.getMonth() })
   const [data, setData] = useState(null) // { shifts, events }
+  const imgRef = useRef(null)
+  const [imgBusy, setImgBusy] = useState(false)
   const dates = useMemo(() => getMonthDates(ym.y, ym.m).map((d) => todayStr(d)), [ym])
   const periodLabel = new Date(ym.y, ym.m, 1).toLocaleString('en-US', { month: 'long', year: 'numeric' })
   const shiftFor = (empId, d) => data?.shifts.find((x) => x.employee_id === empId && x.date === d)
@@ -1391,6 +1398,39 @@ function ScheduleCopyModal({ employees, startMonth, onClose }) {
     setCopied(kind); setTimeout(() => setCopied(''), 1800)
   }
 
+  // Picture of the month: one row per day, one column per employee.
+  const imgRows = dates.map((d) => {
+    const holiday = eventsFor(d).find((e) => e.type === 'holiday')
+    const ev = eventsFor(d).find((e) => e.type !== 'holiday')
+    const cells = employees.map((emp) => shiftFor(emp.id, d))
+    return { d, holiday, ev, cells }
+  }).filter((r) => r.holiday || r.ev || r.cells.some(Boolean))
+  const makePng = async () => {
+    const canvas = await html2canvas(imgRef.current, { backgroundColor: '#FFFFFF', scale: 2 })
+    return new Promise((res) => canvas.toBlob(res, 'image/png'))
+  }
+  const copyImage = async () => {
+    setImgBusy(true)
+    try {
+      // Safari wants the ClipboardItem made right away, with the picture still being drawn.
+      await navigator.clipboard.write([new window.ClipboardItem({ 'image/png': makePng() })])
+      setCopied('image'); setTimeout(() => setCopied(''), 1800)
+    } catch {
+      await downloadImage()
+    }
+    setImgBusy(false)
+  }
+  const downloadImage = async () => {
+    setImgBusy(true)
+    const blob = await makePng()
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob)
+    a.download = `schedule-${periodLabel.replace(' ', '-')}.png`
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000)
+    setImgBusy(false)
+  }
+
   const emails = employees.map((e) => (e.email || '').trim()).filter(Boolean)
   const mailHref = `mailto:?${emails.length ? `bcc=${encodeURIComponent(emails.join(','))}&` : ''}subject=${encodeURIComponent(`Schedule for ${periodLabel}`)}&body=${encodeURIComponent(text)}`
   const btn = { flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 10, padding: 11, fontWeight: 700, fontSize: 13.5 }
@@ -1410,6 +1450,50 @@ function ScheduleCopyModal({ employees, startMonth, onClose }) {
           }}>{l}</button>
         ))}
       </div>
+      <div style={{ fontSize: 13, fontWeight: 700, color: COLORS.textMuted, marginBottom: 6 }}>Picture</div>
+      <div style={{ display: 'flex', gap: 8, marginBottom: 18 }}>
+        <button onClick={copyImage} disabled={!data || imgBusy} style={{ ...btn, background: COLORS.navy, color: COLORS.bg, border: 'none' }}>
+          {copied === 'image' ? <CheckIcon size={15} /> : <Copy size={15} />} {copied === 'image' ? 'Copied — paste in email' : imgBusy ? 'Making…' : 'Copy image'}
+        </button>
+        <button onClick={downloadImage} disabled={!data || imgBusy} style={{ ...btn, background: '#FFF', color: COLORS.navy, border: `1px solid ${COLORS.cardLine}` }}>
+          <Download size={15} /> Save image
+        </button>
+      </div>
+      {/* The picture itself (drawn off-screen). */}
+      <div style={{ position: 'fixed', left: -10000, top: 0 }}>
+        <div ref={imgRef} style={{ background: '#FFF', padding: 20, fontFamily: 'Arial, sans-serif', color: '#1C2333', width: 'max-content', minWidth: 520 }}>
+          <div style={{ fontSize: 22, fontWeight: 800, marginBottom: 2 }}>Staff Schedule — {periodLabel}</div>
+          <div style={{ fontSize: 13, color: '#6B7280', marginBottom: 12 }}>Champion Hankook Taekwondo</div>
+          <table style={{ borderCollapse: 'collapse', fontSize: 14 }}>
+            <thead>
+              <tr>
+                <th style={{ border: '1px solid #D9D6CC', background: '#1C2333', color: '#FFF', padding: '8px 12px', textAlign: 'left' }}>Date</th>
+                {employees.map((emp) => <th key={emp.id} style={{ border: '1px solid #D9D6CC', background: '#1C2333', color: '#FFF', padding: '8px 12px', textAlign: 'left' }}>{emp.name}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {imgRows.map((r, i) => (
+                <tr key={r.d} style={{ background: r.holiday ? '#FBECE9' : i % 2 ? '#F7F5F0' : '#FFF' }}>
+                  <td style={{ border: '1px solid #D9D6CC', padding: '7px 12px', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                    {fmtDayDate(r.d)}
+                    {r.ev && <div style={{ fontSize: 11.5, fontWeight: 600, color: '#B8862E' }}>{r.ev.title}</div>}
+                  </td>
+                  {r.holiday ? (
+                    <td colSpan={employees.length} style={{ border: '1px solid #D9D6CC', padding: '7px 12px', color: '#C94F3D', fontWeight: 700 }}>Closed — {r.holiday.title}</td>
+                  ) : r.cells.map((sh, j) => (
+                    <td key={j} style={{ border: '1px solid #D9D6CC', padding: '7px 12px', whiteSpace: 'nowrap' }}>
+                      {sh ? `${formatTime12h(sh.start_time)} – ${formatTime12h(sh.end_time)}${sh.is_lead ? ' ★' : ''}` : ''}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {imgRows.some((r) => r.cells.some((x) => x?.is_lead)) && <div style={{ fontSize: 12, color: '#6B7280', marginTop: 8 }}>★ = class lead</div>}
+        </div>
+      </div>
+
+      <div style={{ fontSize: 13, fontWeight: 700, color: COLORS.textMuted, marginBottom: 6 }}>Text</div>
       <div style={{ fontSize: 12, color: COLORS.textMuted, marginBottom: 4 }}>You can edit the text before copying.</div>
       <textarea value={data ? text : 'Loading…'} readOnly={!data} onChange={(e) => setText(e.target.value)} rows={14} style={{ ...inputStyle, fontSize: 13.5, lineHeight: 1.5, resize: 'vertical', fontFamily: 'inherit', marginBottom: 12 }} />
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
