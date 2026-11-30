@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Plus, Trash2, AlertTriangle, CalendarDays, Wallet, Clock, Award, Cake, UserPlus, Banknote, ListTodo, CircleCheck, Mail, Users, Package } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, Trash2, AlertTriangle, CalendarDays, Wallet, Clock, Award, Cake, UserPlus, Banknote, ListTodo, CircleCheck, Mail, Users, Package, CalendarX } from 'lucide-react';
 import { syncStockTodos, lowRows, itemWithSize } from '../../lib/stock';
 import { refreshBadges } from '../../lib/badges';
 import { DEFAULT_MEETINGS, isMeetingDay, time12, meetingMessage, whatsappLink } from '../../lib/meetings';
@@ -282,6 +282,16 @@ export default function HomePage({ setActiveTab }) {
           ? frequent.slice(0, 6).map((x) => `${x.s.name} (${x.came}/${x.expected})`).join(', ') + (frequent.length > 6 ? '…' : '')
           : notSeen.slice(0, 6).map((x) => x.s.name).join(', ') + (notSeen.length > 6 ? '…' : ''),
       });
+    // Absences parents told us about ahead (already Excused in Attendance)
+    const ahead = d.absences.filter((a) => a.absence_date > today);
+    if (ahead.length)
+      out.push({
+        icon: CalendarX,
+        tab: 'attendance',
+        tone: ahead.some((a) => !a.handled_at) ? 'warn' : 'info',
+        title: `${ahead.length} absence${ahead.length === 1 ? '' : 's'} told ahead by parents`,
+        detail: ahead.slice(0, 6).map((a) => `${studentById[a.student_id]?.name || '?'} (${shortDay(a.absence_date)}${(a.applied_classes || []).length ? ` · ${a.applied_classes.join(', ')}` : ''}${a.note ? ` — “${a.note.replace(/\s+/g, ' ').slice(0, 60)}”` : ''})`).join(', ') + (ahead.length > 6 ? '…' : ''),
+      });
     // Families who registered online, waiting to be enrolled
     if (d.regs.length) {
       const names = d.regs.flatMap((r) => (r.kids || []).map((k) => `${k.first || ''} ${k.last || ''}`.trim()));
@@ -379,7 +389,7 @@ export default function HomePage({ setActiveTab }) {
     if (unsent.length)
       out.push({ icon: Mail, tab: 'payroll', tone: 'info', title: `${unsent.length} payslip${unsent.length === 1 ? '' : 's'} not emailed yet`, detail: `${unsent.map((s) => d.empById[s.employee_id]?.name || '?').join(', ')} — pay date ${shortDay(latest)}` });
     return out;
-  }, [d, notes, settings]);
+  }, [d, notes, settings, studentById]);
 
   // ── Notes ────────────────────────────────────────────────────────────────
   async function addNote(date, text, reset) {
