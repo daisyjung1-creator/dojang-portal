@@ -646,6 +646,11 @@ export default function AttendancePage() {
                                   {wk}/{s.classes_per_week} this wk
                                 </span>
                               ) : null}
+                              {st === 'excused' && String(record?.note || '').startsWith('Parent notice') && (
+                                <span title={record.note} style={{ fontSize: 12, color: 'var(--dp-warning)', background: 'var(--dp-warning-tint)', borderRadius: 999, padding: '0 7px', fontWeight: 400, whiteSpace: 'nowrap' }}>
+                                  Parent told us
+                                </span>
+                              )}
                               <button className="dp-btn" title="Attendance summary" aria-label="Attendance summary" style={{ padding: 3, border: 'none', background: 'none' }} onClick={() => setStatsFor(s)}>
                                 <BarChart3 size={14} color="var(--dp-ink-soft)" />
                               </button>

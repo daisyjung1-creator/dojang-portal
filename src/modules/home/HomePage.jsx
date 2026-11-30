@@ -20,6 +20,7 @@ import TapeSummaryCard from './TapeSummaryCard';
 import NotSeenCard from './NotSeenCard';
 import MeetingsCard from './MeetingsCard';
 import StaffNotesCard from './StaffNotesCard';
+import AbsenceNoticesCard from './AbsenceNoticesCard';
 import Modal from '../../components/Modal';
 import { guaranteeShortfalls } from '../../lib/guarantee';
 import ClassChip from '../../components/ClassChip';
@@ -109,6 +110,7 @@ export default function HomePage({ setActiveTab }) {
       s,
       { data: recent },
       { data: mkPeriod },
+      { data: absences },
     ] = await Promise.all([
       supabase.from('students').select('*').order('name'),
       supabase.from('customers').select('id, name, email, payment_type, active, card_profile_code, card_last4, card_expiry, card_declined_at, card_decline_message, card_declined_invoice_id, card_decline_emailed_at, card_decline_reminded_at, card_legacy_rb_pending, card_link_token, card_expiry_notice_for, card_expiry_notice_at'),
@@ -130,6 +132,8 @@ export default function HomePage({ setActiveTab }) {
       loadSettings(),
       fetchAll(() => supabase.from('attendance').select('student_id, date, class_name, status').gte('date', addDaysISO(today, -90))),
       supabase.from('makeup_records').select('student_id, absence_date, status').in('status', ['reserved', 'completed']).gte('absence_date', from),
+      // Absences parents sent from the parent portal (already Excused in Attendance).
+      supabase.from('absence_notices').select('*').gte('absence_date', today).order('absence_date').order('created_at'),
     ]);
     // Status of the tuition invoices for nearby billing dates.
     const tl = (lines || []).filter((l) => l.line_kind === 'tuition');
@@ -161,7 +165,8 @@ export default function HomePage({ setActiveTab }) {
     if (fresh) todos = fresh;
     if (synced.changed) refreshBadges();
     setSettings(s);
-    setNotes(todos);
+    // Parent absence notices have their own card now (older ones made an auto To-do).
+    setNotes(todos.filter((t) => !String(t.auto_key || '').startsWith('absence:')));
     setD({
       lowStock: lowRows(stockLv || []),
       autoRun: autoRun || null,
@@ -184,6 +189,7 @@ export default function HomePage({ setActiveTab }) {
       empById: Object.fromEntries((emps || []).map((e) => [e.id, e])),
       trackStart: trackingStart(recent || []),
       mkPeriod: mkPeriod || [],
+      absences: absences || [],
       recordsBy: (recent || []).reduce((m, r) => ((m[r.student_id] = m[r.student_id] || []).push(r), m), {}),
     });
   }
@@ -234,6 +240,7 @@ export default function HomePage({ setActiveTab }) {
       cancels: d.cancels.filter((c) => c.date === date),
       notes: notes.filter((n) => n.note_date === date),
       makeups: d.makeups.filter((m) => m.reservation_date === date),
+      absences: d.absences.filter((a) => a.absence_date === date),
     };
   };
 
@@ -419,6 +426,9 @@ export default function HomePage({ setActiveTab }) {
   if (d.regs.length) todayItems.push({ tone: 'warn', text: `${d.regs.length} online registration${d.regs.length === 1 ? '' : 's'} to review`, tab: 'register', label: 'Enrollment' });
   const mkToday = d.makeups.filter((m) => m.reservation_date === today);
   if (mkToday.length) todayItems.push({ tone: 'info', text: `Makeup today: ${mkToday.map((m) => `${studentById[m.student_id]?.name || '?'}${m.reservation_class_name || m.class_name ? ` (${m.reservation_class_name || m.class_name})` : ''}`).join(', ')}`, tab: 'attendance', label: 'Attendance' });
+  const absToday = d.absences.filter((a) => a.absence_date === today);
+  if (absToday.length)
+    todayItems.push({ tone: absToday.some((a) => !a.handled_at) ? 'warn' : 'info', text: `Absent today (parent told us): ${absToday.map((a) => `${studentById[a.student_id]?.name || '?'}${(a.applied_classes || []).length ? ` (${a.applied_classes.join(', ')})` : ''}`).join(', ')} — already Excused in Attendance`, tab: 'attendance', label: 'Attendance' });
   const expToday = d.expiring.filter((m) => m.expiration_date === today);
   if (expToday.length) todayItems.push({ tone: 'warn', text: `Makeup expires today: ${expToday.map((m) => studentById[m.student_id]?.name || '?').join(', ')}`, tab: 'attendance', label: 'Attendance' });
   // Subsidy applications still waiting for approval 30+ days after applying.
@@ -611,6 +621,13 @@ export default function HomePage({ setActiveTab }) {
 
         {/* ── Right column ── */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+          <AbsenceNoticesCard
+            notices={d.absences}
+            studentById={studentById}
+            today={today}
+            setActiveTab={setActiveTab}
+            onSeen={(ids, at) => setD((p) => ({ ...p, absences: p.absences.map((a) => (ids.includes(a.id) ? { ...a, handled_at: at } : a)) }))}
+          />
           <StaffNotesCard setActiveTab={setActiveTab} />
           <MeetingsCard settings={settings} today={today} onSaved={setSettings} />
           {headsUp.length > 0 && (
@@ -641,8 +658,9 @@ export default function HomePage({ setActiveTab }) {
               {sel.cancels.map((c) => <Line key={c.id} icon={AlertTriangle} c="var(--dp-danger)">{c.class_name || 'All classes'} cancelled{c.reason ? ` — ${c.reason}` : ''}</Line>)}
               {sel.trials.map((t) => <Line key={t.id} icon={CalendarDays} c="var(--dp-info)">Trial: {t.student_name}{t.time ? ` · ${t.time.slice(0, 5)}` : ''}{t.class_name ? ` · ${t.class_name}` : ''}</Line>)}
               {sel.makeups.map((m) => <Line key={m.id} icon={CalendarDays} c="var(--dp-ink-soft)">Makeup: {studentById[m.student_id]?.name || '?'} · {m.reservation_class_name}</Line>)}
+              {sel.absences.map((a) => <Line key={a.id} icon={CalendarDays} c="var(--dp-warning)">Absent (parent notice): {studentById[a.student_id]?.name || '?'}{(a.applied_classes || []).length ? ` · ${a.applied_classes.join(', ')}` : ''}</Line>)}
               {sel.billing.length > 0 && <Line icon={Wallet} c="var(--dp-success)">Billing: {sel.billing.map((s) => s.name).join(', ')}</Line>}
-              {!sel.test && !sel.cancels.length && !sel.trials.length && !sel.makeups.length && !sel.billing.length && !sel.notes.length && (
+              {!sel.test && !sel.cancels.length && !sel.trials.length && !sel.makeups.length && !sel.absences.length && !sel.billing.length && !sel.notes.length && (
                 <div style={{ fontSize: 12.5, color: 'var(--dp-ink-faint)', marginBottom: 6 }}>{classesOn(day).length ? `${classesOn(day).length} classes · nothing else` : 'No classes'}</div>
               )}
               <NoteList notes={sel.notes} onToggle={toggleNote} onDelete={deleteNote} />

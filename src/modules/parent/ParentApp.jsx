@@ -1032,7 +1032,9 @@ function AbsenceModal({ d, student, onClose, onDone }) {
   const byDate = Object.fromEntries(days.map((x) => [x.date, x]));
   const told = new Set(d.notices.filter((x) => x.student_id === student.id).map((x) => x.absence_date));
   const [date, setDate] = useState(() => days.find((x) => !told.has(x.date))?.date || '');
-  const [cls, setCls] = useState(() => byDate[days.find((x) => !told.has(x.date))?.date]?.classes[0]?.class_name || '');
+  // One class that day → that class; several → '' = all of them (parent can pick one).
+  const onlyClass = (iso) => (byDate[iso]?.classes.length === 1 ? byDate[iso].classes[0].class_name : '');
+  const [cls, setCls] = useState(() => onlyClass(days.find((x) => !told.has(x.date))?.date));
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -1040,7 +1042,7 @@ function AbsenceModal({ d, student, onClose, onDone }) {
   const first = student.name.split(' ')[0];
   function pick(iso) {
     setDate(iso);
-    setCls(byDate[iso]?.classes[0]?.class_name || '');
+    setCls(onlyClass(iso));
   }
   async function send() {
     if (!date) return setError('Pick the class day.');
@@ -1102,7 +1104,8 @@ function AbsenceModal({ d, student, onClose, onDone }) {
       )}
       {chosen && chosen.classes.length > 1 && (
         <select style={{ ...input, marginTop: 6 }} value={cls} onChange={(e) => setCls(e.target.value)}>
-          {chosen.classes.map((c) => <option key={c.class_name} value={c.class_name}>{c.class_name} · {ftime(c.start_time)}</option>)}
+          <option value="">All classes that day</option>
+          {chosen.classes.map((c) => <option key={c.class_name} value={c.class_name}>Only {c.class_name} · {ftime(c.start_time)}</option>)}
         </select>
       )}
       <label style={label}>Note (optional)</label>
