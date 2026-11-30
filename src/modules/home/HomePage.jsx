@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Plus, Trash2, AlertTriangle, CalendarDays, Wallet, Clock, Award, Cake, UserPlus, Banknote, ListTodo, CircleCheck, Mail, Users, Package, CalendarX } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, Trash2, AlertTriangle, CalendarDays, Wallet, Clock, Award, Cake, UserPlus, Banknote, ListTodo, CircleCheck, Mail, Users, Package } from 'lucide-react';
 import { syncStockTodos, lowRows, itemWithSize } from '../../lib/stock';
 import { refreshBadges } from '../../lib/badges';
 import { DEFAULT_MEETINGS, isMeetingDay, time12, meetingMessage, whatsappLink } from '../../lib/meetings';
@@ -282,16 +282,6 @@ export default function HomePage({ setActiveTab }) {
           ? frequent.slice(0, 6).map((x) => `${x.s.name} (${x.came}/${x.expected})`).join(', ') + (frequent.length > 6 ? '…' : '')
           : notSeen.slice(0, 6).map((x) => x.s.name).join(', ') + (notSeen.length > 6 ? '…' : ''),
       });
-    // Absences parents told us about ahead (already Excused in Attendance)
-    const ahead = d.absences.filter((a) => a.absence_date > today);
-    if (ahead.length)
-      out.push({
-        icon: CalendarX,
-        tab: 'attendance',
-        tone: ahead.some((a) => !a.handled_at) ? 'warn' : 'info',
-        title: `${ahead.length} absence${ahead.length === 1 ? '' : 's'} told ahead by parents`,
-        detail: ahead.slice(0, 6).map((a) => `${studentById[a.student_id]?.name || '?'} (${shortDay(a.absence_date)}${(a.applied_classes || []).length ? ` · ${a.applied_classes.join(', ')}` : ''}${a.note ? ` — “${a.note.replace(/\s+/g, ' ').slice(0, 60)}”` : ''})`).join(', ') + (ahead.length > 6 ? '…' : ''),
-      });
     // Families who registered online, waiting to be enrolled
     if (d.regs.length) {
       const names = d.regs.flatMap((r) => (r.kids || []).map((k) => `${k.first || ''} ${k.last || ''}`.trim()));
@@ -389,7 +379,7 @@ export default function HomePage({ setActiveTab }) {
     if (unsent.length)
       out.push({ icon: Mail, tab: 'payroll', tone: 'info', title: `${unsent.length} payslip${unsent.length === 1 ? '' : 's'} not emailed yet`, detail: `${unsent.map((s) => d.empById[s.employee_id]?.name || '?').join(', ')} — pay date ${shortDay(latest)}` });
     return out;
-  }, [d, notes, settings, studentById]);
+  }, [d, notes, settings]);
 
   // ── Notes ────────────────────────────────────────────────────────────────
   async function addNote(date, text, reset) {
@@ -529,6 +519,19 @@ export default function HomePage({ setActiveTab }) {
       {showShort && <ShortfallModal list={shortfalls} onClose={() => setShowShort(false)} onAttendance={() => setActiveTab('attendance')} />}
       <TodayPanel items={todayItems} classesLine={todayClasses.length ? `${todayClasses.filter((c) => !c.cancelled).length} classes · ${t12(todayClasses[0].start_time)} – ${t12(todayClasses[todayClasses.length - 1].end_time)}${todayClasses.some((c) => c.cancelled) ? ` · ${todayClasses.filter((c) => c.cancelled).length} cancelled` : ''}` : 'No classes today'} setActiveTab={setActiveTab} />
 
+      {/* Parents request: absences parents sent from the parent portal */}
+      {d.absences.length > 0 && (
+        <div style={{ marginBottom: 18 }}>
+          <AbsenceNoticesCard
+            notices={d.absences}
+            studentById={studentById}
+            today={today}
+            setActiveTab={setActiveTab}
+            onSeen={(ids, at) => setD((p) => ({ ...p, absences: p.absences.map((a) => (ids.includes(a.id) ? { ...a, handled_at: at } : a)) }))}
+          />
+        </div>
+      )}
+
       {/* At a glance */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12, marginBottom: 18 }}>
         <Metric label="Billing today" value={billToday.length} sub={billToday.length ? money(billToday.reduce((t, s) => t + Number(s.tuition || 0), 0)) + ' tuition' : 'Nobody today'} onClick={() => setActiveTab('billing')} />
@@ -631,13 +634,6 @@ export default function HomePage({ setActiveTab }) {
 
         {/* ── Right column ── */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-          <AbsenceNoticesCard
-            notices={d.absences}
-            studentById={studentById}
-            today={today}
-            setActiveTab={setActiveTab}
-            onSeen={(ids, at) => setD((p) => ({ ...p, absences: p.absences.map((a) => (ids.includes(a.id) ? { ...a, handled_at: at } : a)) }))}
-          />
           <StaffNotesCard setActiveTab={setActiveTab} />
           <MeetingsCard settings={settings} today={today} onSaved={setSettings} />
           {headsUp.length > 0 && (
