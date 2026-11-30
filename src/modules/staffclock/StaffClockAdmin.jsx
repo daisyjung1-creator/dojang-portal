@@ -7,6 +7,7 @@ import { supabase, loadPins, savePin, emailScheduleImage } from './clockDb.js'
 import { styles } from '../../lib/uiStyles'
 import { refreshBadges } from '../../lib/badges'
 import { askConfirm } from '../../lib/dialogs'
+import logoMark from '../../assets/logo-mark.png'
 import { COLORS, inputStyle, navBtnStyle, globalFontImport } from './clockTheme.js'
 import { pad, todayStr, DAYS, minutesBetween, fmtHM, colorForIndex, getLateMinutes, getOvertimeMinutes, isoToLocalInput, localInputToIso, getMonthDates, formatTime12h, formatClockTime, parseLocalDate } from './clockUtils.js'
 
@@ -1057,6 +1058,7 @@ function ScheduleTab({ employees, colorMap }) {
         <ScheduleCopyModal
           employees={employees}
           startMonth={view === 'month' ? monthBase : weekDates[3]}
+          colorMap={colorMap}
           onClose={() => setCopyOpen(false)}
         />
       )}
@@ -1320,7 +1322,7 @@ function UnavailabilityModal({ employees, nameById, onClose, onChanged }) {
 
 // ---------- Copy schedule for an email ----------
 // Always a whole month (the month on screen; in week view, that week's month).
-function ScheduleCopyModal({ employees, startMonth, onClose }) {
+function ScheduleCopyModal({ employees, startMonth, colorMap, onClose }) {
   const [mode, setMode] = useState('day')
   const [copied, setCopied] = useState('')
   const [ym, setYm] = useState({ y: startMonth.getFullYear(), m: startMonth.getMonth() })
@@ -1404,13 +1406,6 @@ function ScheduleCopyModal({ employees, startMonth, onClose }) {
     setCopied(kind); setTimeout(() => setCopied(''), 1800)
   }
 
-  // Picture of the month: one row per day, one column per employee.
-  const imgRows = dates.map((d) => {
-    const holiday = eventsFor(d).find((e) => e.type === 'holiday')
-    const ev = eventsFor(d).find((e) => e.type !== 'holiday')
-    const cells = employees.map((emp) => shiftFor(emp.id, d))
-    return { d, holiday, ev, cells }
-  }).filter((r) => r.holiday || r.ev || r.cells.some(Boolean))
   const makePng = async () => {
     if (preview) return preview.blob
     const canvas = await html2canvas(imgRef.current, { backgroundColor: '#FFFFFF', scale: 2 })
@@ -1543,36 +1538,7 @@ function ScheduleCopyModal({ employees, startMonth, onClose }) {
       )}
       {/* The picture itself (drawn off-screen). */}
       <div style={{ position: 'fixed', left: -10000, top: 0 }}>
-        <div ref={imgRef} style={{ background: '#FFF', padding: 20, fontFamily: 'Arial, sans-serif', color: '#1C2333', width: 'max-content', minWidth: 520 }}>
-          <div style={{ fontSize: 22, fontWeight: 800, marginBottom: 2 }}>Staff Schedule — {periodLabel}</div>
-          <div style={{ fontSize: 13, color: '#6B7280', marginBottom: 12 }}>Champion Hankook Taekwondo</div>
-          <table style={{ borderCollapse: 'collapse', fontSize: 14 }}>
-            <thead>
-              <tr>
-                <th style={{ border: '1px solid #D9D6CC', background: '#1C2333', color: '#FFF', padding: '8px 12px', textAlign: 'left' }}>Date</th>
-                {employees.map((emp) => <th key={emp.id} style={{ border: '1px solid #D9D6CC', background: '#1C2333', color: '#FFF', padding: '8px 12px', textAlign: 'left' }}>{emp.name}</th>)}
-              </tr>
-            </thead>
-            <tbody>
-              {imgRows.map((r, i) => (
-                <tr key={r.d} style={{ background: r.holiday ? '#FBECE9' : i % 2 ? '#F7F5F0' : '#FFF' }}>
-                  <td style={{ border: '1px solid #D9D6CC', padding: '7px 12px', fontWeight: 700, whiteSpace: 'nowrap' }}>
-                    {fmtDayDate(r.d)}
-                    {r.ev && <div style={{ fontSize: 11.5, fontWeight: 600, color: '#B8862E' }}>{r.ev.title}</div>}
-                  </td>
-                  {r.holiday ? (
-                    <td colSpan={employees.length} style={{ border: '1px solid #D9D6CC', padding: '7px 12px', color: '#C94F3D', fontWeight: 700 }}>Closed — {r.holiday.title}</td>
-                  ) : r.cells.map((sh, j) => (
-                    <td key={j} style={{ border: '1px solid #D9D6CC', padding: '7px 12px', whiteSpace: 'nowrap' }}>
-                      {sh ? `${formatTime12h(sh.start_time)} – ${formatTime12h(sh.end_time)}${sh.is_lead ? ' ★' : ''}` : ''}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {imgRows.some((r) => r.cells.some((x) => x?.is_lead)) && <div style={{ fontSize: 12, color: '#6B7280', marginTop: 8 }}>★ = class lead</div>}
-        </div>
+        <ScheduleImage innerRef={imgRef} ym={ym} periodLabel={periodLabel} employees={employees} colorMap={colorMap} shiftFor={shiftFor} eventsFor={eventsFor} />
       </div>
 
       <div style={{ fontSize: 13, fontWeight: 700, color: COLORS.textMuted, marginBottom: 6 }}>Or copy as text</div>
@@ -1601,6 +1567,98 @@ function ScheduleCopyModal({ employees, startMonth, onClose }) {
         "Open email" starts a new email with the text, {emails.length ? `addressed (BCC) to ${emails.length} employee${emails.length === 1 ? '' : 's'}` : 'no employee emails on file yet'}.
       </div>
     </Modal>
+  )
+}
+
+// The month as a calendar picture for staff (email / print): Mon–Sat weeks
+// (Sunday only if someone works then), one line per person per day.
+// Black and white with orange only as a small accent; no "Can't" marks.
+const imgTime = (hhmm) => {
+  const [h, m] = String(hhmm).split(':').map(Number)
+  return `${h % 12 === 0 ? 12 : h % 12}:${pad(m)}${h < 12 ? 'am' : ''}`
+}
+function ScheduleImage({ innerRef, ym, periodLabel, employees, colorMap, shiftFor, eventsFor }) {
+  const ORANGE = '#E8871E'
+  const INK = '#111111'
+  const LINE = '#E4E4E4'
+  const days = getMonthDates(ym.y, ym.m)
+  const people = employees.filter((emp) => days.some((d) => shiftFor(emp.id, todayStr(d))))
+  const useSunday = days.some((d) => d.getDay() === 0 && people.some((emp) => shiftFor(emp.id, todayStr(d))))
+  const cols = useSunday ? [1, 2, 3, 4, 5, 6, 0] : [1, 2, 3, 4, 5, 6]
+  const colName = { 0: 'Sun', 1: 'Mon', 2: 'Tue', 3: 'Wed', 4: 'Thu', 5: 'Fri', 6: 'Sat' }
+  // Build week rows (Mon-first).
+  const weeks = []
+  let week = null
+  days.forEach((d) => {
+    const dow = d.getDay()
+    if (!week || dow === 1) { week = {}; weeks.push(week) }
+    week[dow] = d
+  })
+  const visibleWeeks = weeks.filter((w) => cols.some((c) => w[c]))
+  const firstName = (emp) => {
+    const f = emp.name.split(' ')[0]
+    return people.filter((p) => p.name.split(' ')[0] === f).length > 1 ? emp.name : f
+  }
+  const anyLead = people.some((emp) => days.some((d) => shiftFor(emp.id, todayStr(d))?.is_lead))
+  const font = "'Helvetica Neue', Helvetica, Arial, sans-serif"
+  return (
+    <div ref={innerRef} style={{ background: '#FFF', width: cols.length === 7 ? 1060 : 920, padding: '30px 32px 26px', fontFamily: font, color: INK }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginBottom: 20 }}>
+        <img src={logoMark} alt="" style={{ width: 46, height: 46, objectFit: 'contain' }} />
+        <div style={{ flex: 1 }}>
+          <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 2.2, color: ORANGE, textTransform: 'uppercase' }}>Staff Schedule</div>
+          <div style={{ fontSize: 30, fontWeight: 800, letterSpacing: -0.5, lineHeight: 1.1 }}>{periodLabel}</div>
+        </div>
+        <div style={{ textAlign: 'right', fontSize: 12, color: '#666', lineHeight: 1.5 }}>
+          Champion Hankook Taekwondo<br />Millbourne Market Mall
+        </div>
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: `repeat(${cols.length}, 1fr)`, borderTop: `2px solid ${INK}` }}>
+        {cols.map((c) => (
+          <div key={c} style={{ fontSize: 11, fontWeight: 700, letterSpacing: 1.5, textTransform: 'uppercase', color: '#555', padding: '8px 10px', borderBottom: `1px solid ${LINE}` }}>{colName[c]}</div>
+        ))}
+        {visibleWeeks.map((w, wi) => cols.map((c) => {
+          const d = w[c]
+          const cellStyle = { minHeight: 92, padding: '8px 10px 10px', borderBottom: `1px solid ${LINE}`, borderRight: c === cols[cols.length - 1] ? 'none' : `1px solid ${LINE}` }
+          if (!d) return <div key={`${wi}-${c}`} style={{ ...cellStyle, background: '#FAFAFA' }} />
+          const ds = todayStr(d)
+          const evs = eventsFor(ds)
+          const holiday = evs.find((e) => e.type === 'holiday')
+          const ev = evs.find((e) => e.type !== 'holiday')
+          const lines = holiday ? [] : people.map((emp) => ({ emp, s: shiftFor(emp.id, ds) })).filter((x) => x.s)
+          return (
+            <div key={ds} style={{ ...cellStyle, background: holiday ? '#F3F3F3' : '#FFF' }}>
+              <div style={{ fontSize: 15, fontWeight: 800, marginBottom: 6, color: holiday ? '#999' : INK }}>{d.getDate()}</div>
+              {holiday && (
+                <>
+                  <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: 1.5, color: '#777' }}>CLOSED</div>
+                  <div style={{ fontSize: 12, color: '#888', marginTop: 2 }}>{holiday.title}</div>
+                </>
+              )}
+              {ev && <div style={{ fontSize: 11.5, fontWeight: 700, color: ORANGE, marginBottom: 5 }}>{ev.title}</div>}
+              {lines.map(({ emp, s }) => (
+                <div key={emp.id} style={{ display: 'flex', alignItems: 'baseline', gap: 6, fontSize: 12.5, lineHeight: 1.25, marginBottom: 4 }}>
+                  <span style={{ width: 7, height: 7, borderRadius: 999, background: colorMap?.[emp.id] || '#999', flexShrink: 0, transform: 'translateY(-1px)' }} />
+                  <span style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{firstName(emp)}{s.is_lead && <span style={{ color: ORANGE }}> ★</span>}</span>
+                  <span style={{ color: '#555', whiteSpace: 'nowrap', marginLeft: 'auto' }}>{imgTime(s.start_time)}–{imgTime(s.end_time)}</span>
+                </div>
+              ))}
+            </div>
+          )
+        }))}
+      </div>
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: 18, flexWrap: 'wrap', marginTop: 14, fontSize: 12, color: '#444' }}>
+        {people.map((emp) => (
+          <span key={emp.id} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <span style={{ width: 8, height: 8, borderRadius: 999, background: colorMap?.[emp.id] || '#999' }} />{emp.name}
+          </span>
+        ))}
+        {anyLead && <span><span style={{ color: ORANGE }}>★</span> Class lead</span>}
+        <span style={{ marginLeft: 'auto', color: '#888' }}>Times are PM unless marked am</span>
+      </div>
+    </div>
   )
 }
 
