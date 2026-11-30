@@ -803,12 +803,11 @@ function ScheduleTab({ employees, colorMap }) {
           }}>
             <Ban size={15} /> Can't work
           </button>
-          <button onClick={() => setCopyOpen(true)} disabled={shifts.length === 0 && events.length === 0} style={{
+          <button onClick={() => setCopyOpen(true)} style={{
             display: 'flex', alignItems: 'center', gap: 6, background: '#FFF', color: COLORS.textMuted,
             border: `1px solid ${COLORS.inputLine}`, borderRadius: 10, padding: '9px 14px', fontWeight: 700, fontSize: 13,
-            opacity: shifts.length === 0 && events.length === 0 ? 0.5 : 1,
           }}>
-            <Mail size={15} /> Copy for email
+            <Mail size={15} /> Copy month for email
           </button>
           {view === 'week' && (
             <button onClick={copyWeekForward} disabled={shifts.length === 0} style={{
@@ -1052,11 +1051,7 @@ function ScheduleTab({ employees, colorMap }) {
       {copyOpen && (
         <ScheduleCopyModal
           employees={employees}
-          dates={columns.map((d) => todayStr(d))}
-          periodLabel={view === 'month'
-            ? `${monthBase.toLocaleString('en-US', { month: 'long' })} ${monthBase.getFullYear()}`
-            : `the week of ${fmtShortDate(todayStr(weekDates[0]))} – ${fmtShortDate(todayStr(weekDates[6]))}`}
-          shiftFor={shiftFor} eventsFor={eventsFor}
+          startMonth={view === 'month' ? monthBase : weekDates[3]}
           onClose={() => setCopyOpen(false)}
         />
       )}
@@ -1319,9 +1314,17 @@ function UnavailabilityModal({ employees, nameById, onClose, onChanged }) {
 }
 
 // ---------- Copy schedule for an email ----------
-function ScheduleCopyModal({ employees, dates, periodLabel, shiftFor, eventsFor, onClose }) {
+// Always a whole month (the month on screen; in week view, that week's month).
+function ScheduleCopyModal({ employees, startMonth, onClose }) {
   const [mode, setMode] = useState('day')
   const [copied, setCopied] = useState('')
+  const [ym, setYm] = useState({ y: startMonth.getFullYear(), m: startMonth.getMonth() })
+  const [data, setData] = useState(null) // { shifts, events }
+  const dates = useMemo(() => getMonthDates(ym.y, ym.m).map((d) => todayStr(d)), [ym])
+  const periodLabel = new Date(ym.y, ym.m, 1).toLocaleString('en-US', { month: 'long', year: 'numeric' })
+  const shiftFor = (empId, d) => data?.shifts.find((x) => x.employee_id === empId && x.date === d)
+  const eventsFor = (d) => (data?.events || []).filter((e) => e.date === d)
+  const moveMonth = (n) => setYm(({ y, m }) => { const d = new Date(y, m + n, 1); return { y: d.getFullYear(), m: d.getMonth() } })
   const timeText = (s) => `${formatTime12h(s.start_time)} – ${formatTime12h(s.end_time)}${s.is_lead ? ' (lead)' : ''}`
 
   // [{ heading, lines: [text] }] — empty days/people are left out.
@@ -1346,8 +1349,22 @@ function ScheduleCopyModal({ employees, dates, periodLabel, shiftFor, eventsFor,
   const outro = `Please let me know as soon as possible if you can't make a shift.\n\nThank you,\nMaster Daisy`
   const buildText = (secs) => `${intro}\n\n${secs.map((x) => `${x.heading}\n${x.lines.map((l) => `  • ${l}`).join('\n')}`).join('\n\n')}\n\n${outro}`
   const builtText = buildText(sections)
-  const [text, setText] = useState(builtText)
+  const [text, setText] = useState('')
   const switchMode = (k) => { setMode(k); setText(buildText(buildSections(k))) }
+  useEffect(() => {
+    let live = true
+    setData(null)
+    ;(async () => {
+      const from = dates[0]; const to = dates[dates.length - 1]
+      const [a, b] = await Promise.all([
+        supabase.from('schedule').select('*').gte('date', from).lte('date', to),
+        supabase.from('schedule_events').select('*').gte('date', from).lte('date', to),
+      ])
+      if (live) setData({ shifts: a.data || [], events: b.data || [] })
+    })()
+    return () => { live = false }
+  }, [dates])
+  useEffect(() => { if (data) setText(builtText) }, [data])
 
   const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   const tableHtml = () => {
@@ -1379,7 +1396,12 @@ function ScheduleCopyModal({ employees, dates, periodLabel, shiftFor, eventsFor,
   const btn = { flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 10, padding: 11, fontWeight: 700, fontSize: 13.5 }
 
   return (
-    <Modal title="Copy schedule for email" onClose={onClose} maxWidth={560}>
+    <Modal title="Copy month schedule for email" onClose={onClose} maxWidth={560}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, marginBottom: 12 }}>
+        <button onClick={() => moveMonth(-1)} style={navBtnStyle}><ChevronLeft size={18} /></button>
+        <div style={{ fontSize: 16, fontWeight: 800, minWidth: 150, textAlign: 'center' }}>{periodLabel}</div>
+        <button onClick={() => moveMonth(1)} style={navBtnStyle}><ChevronRight size={18} /></button>
+      </div>
       <div style={{ display: 'flex', background: COLORS.bg, borderRadius: 10, padding: 3, marginBottom: 12 }}>
         {[['day', 'By day'], ['person', 'By person']].map(([k, l]) => (
           <button key={k} onClick={() => switchMode(k)} style={{
@@ -1389,7 +1411,7 @@ function ScheduleCopyModal({ employees, dates, periodLabel, shiftFor, eventsFor,
         ))}
       </div>
       <div style={{ fontSize: 12, color: COLORS.textMuted, marginBottom: 4 }}>You can edit the text before copying.</div>
-      <textarea value={text} onChange={(e) => setText(e.target.value)} rows={14} style={{ ...inputStyle, fontSize: 13.5, lineHeight: 1.5, resize: 'vertical', fontFamily: 'inherit', marginBottom: 12 }} />
+      <textarea value={data ? text : 'Loading…'} readOnly={!data} onChange={(e) => setText(e.target.value)} rows={14} style={{ ...inputStyle, fontSize: 13.5, lineHeight: 1.5, resize: 'vertical', fontFamily: 'inherit', marginBottom: 12 }} />
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <button onClick={() => copy('text')} style={{ ...btn, background: COLORS.navy, color: COLORS.bg, border: 'none' }}>
           {copied === 'text' ? <CheckIcon size={15} /> : <Copy size={15} />} {copied === 'text' ? 'Copied' : 'Copy text'}
