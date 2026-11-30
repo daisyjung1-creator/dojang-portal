@@ -12,6 +12,7 @@ const TABLES = {
   audit_log: 'staff_clock_audit',
   time_off: 'staff_clock_time_off',
   schedule_events: 'staff_clock_events',
+  unavailability: 'staff_clock_unavailability',
   admin_settings: 'staff_clock_settings',
 };
 

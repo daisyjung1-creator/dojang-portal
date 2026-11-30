@@ -6,6 +6,7 @@ import html2canvas from 'html2canvas'
 import { supabase, loadPins, savePin, emailScheduleImage } from './clockDb.js'
 import { styles } from '../../lib/uiStyles'
 import { refreshBadges } from '../../lib/badges'
+import { askConfirm } from '../../lib/dialogs'
 import { COLORS, inputStyle, navBtnStyle, globalFontImport } from './clockTheme.js'
 import { pad, todayStr, DAYS, minutesBetween, fmtHM, colorForIndex, getLateMinutes, getOvertimeMinutes, isoToLocalInput, localInputToIso, getMonthDates, formatTime12h, formatClockTime, parseLocalDate } from './clockUtils.js'
 
@@ -365,10 +366,10 @@ function EmployeeEditModal({ employee, onClose, onDone }) {
   )
 }
 
-function Modal({ title, onClose, children }) {
+function Modal({ title, onClose, children, maxWidth = 380 }) {
   return (
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(28,35,51,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 80, padding: 20 }} onClick={onClose}>
-      <div onClick={(e) => e.stopPropagation()} style={{ background: '#FFF', borderRadius: 16, padding: 24, width: '100%', maxWidth: 380, maxHeight: '90vh', overflowY: 'auto' }}>
+      <div onClick={(e) => e.stopPropagation()} style={{ background: '#FFF', borderRadius: 16, padding: 24, width: '100%', maxWidth, maxHeight: '90vh', overflowY: 'auto' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
           <div style={{ fontSize: 17, fontWeight: 700 }}>{title}</div>
           <button onClick={onClose} style={{ background: 'transparent', border: 'none', color: COLORS.textMuted }}><X size={20} /></button>
@@ -410,6 +411,32 @@ function shortTime(hhmm) {
 const shiftLabel = (st, en) => `${shortTime(st)}–${shortTime(en)}`
 const DEFAULT_PRESETS = [['16:30', '19:30'], ['16:30', '18:30'], ['17:00', '19:30'], ['10:00', '13:30']]
 
+// ---------- "Can't work" periods ----------
+const DAY_NAMES_PLURAL = ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays']
+const fmtShortDate = (dateStr) => parseLocalDate(dateStr).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+const fmtDayDate = (dateStr) => parseLocalDate(dateStr).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
+function ruleCovers(rule, dateStr) {
+  if (dateStr < rule.start_date || dateStr > rule.end_date) return false
+  const days = rule.days || []
+  return days.length === 0 || days.includes(parseLocalDate(dateStr).getDay())
+}
+function describeRule(rule) {
+  const days = [...(rule.days || [])].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7))
+  const when = days.length === 0 ? 'Every day' : days.map((d) => DAY_NAMES_PLURAL[d]).join(', ')
+  const range = rule.start_date === rule.end_date ? fmtShortDate(rule.start_date) : `${fmtShortDate(rule.start_date)} – ${fmtShortDate(rule.end_date)}`
+  return `${when}, ${range}${rule.note ? ` (${rule.note})` : ''}`
+}
+async function loadUnavailability(from, to) {
+  const { data } = await supabase.from('unavailability').select('*').lte('start_date', to).gte('end_date', from)
+  return data || []
+}
+// Lines like "Kai — Mon, Dec 7" for a confirm message (first 8, then "+N more").
+function conflictLines(list, nameById) {
+  const lines = list.slice(0, 8).map((c) => `• ${nameById[c.employee_id] || 'Employee'} — ${fmtDayDate(c.date)}`)
+  if (list.length > 8) lines.push(`• +${list.length - 8} more`)
+  return lines.join('\n')
+}
+
 // ---------- Schedule (week / month) ----------
 function ScheduleTab({ employees, colorMap }) {
   const [view, setView] = useState('week')
@@ -443,6 +470,10 @@ function ScheduleTab({ employees, colorMap }) {
   const [customStart, setCustomStart] = useState('16:30')
   const [customEnd, setCustomEnd] = useState('19:30')
   const [flash, setFlash] = useState('')
+  const [unavail, setUnavail] = useState([])
+  const [unavailOpen, setUnavailOpen] = useState(false)
+  const [copyOpen, setCopyOpen] = useState(false)
+  const nameById = useMemo(() => Object.fromEntries(employees.map((e) => [e.id, e.name])), [employees])
 
   // Presets = the shift times used most in the last 3 months (plus the usual ones).
   useEffect(() => {
@@ -481,6 +512,7 @@ function ScheduleTab({ employees, colorMap }) {
     setShifts(shiftsRes.data || [])
     setTimeOff(timeOffRes.data || [])
     setEvents(eventsRes.data || [])
+    setUnavail(await loadUnavailability(from, to))
     setLoading(false)
   }
   useEffect(() => { refresh() }, [weekOffset, monthOffset, view, employees.length])
@@ -499,6 +531,13 @@ function ScheduleTab({ employees, colorMap }) {
   const blockedFor = (empId, dateStr) => timeOff.find((t) => t.employee_id === empId && t.date === dateStr)
   const eventsFor = (dateStr) => events.filter((e) => e.date === dateStr)
   const isHoliday = (dateStr) => events.some((e) => e.date === dateStr && e.type === 'holiday')
+  const unavailFor = (empId, dateStr) => unavail.find((r) => r.employee_id === empId && ruleCovers(r, dateStr))
+  // Ask again before putting someone on a day they said they can't work.
+  const okToSchedule = async (emp, dateStr) => {
+    const rule = unavailFor(emp.id, dateStr)
+    if (!rule) return true
+    return askConfirm(`${emp.name} said they can't work ${describeRule(rule)}.\n\nPut them on ${fmtDayDate(dateStr)} anyway?`, { title: "Can't work this day", confirmLabel: 'Schedule anyway', cancelLabel: 'Cancel' })
+  }
 
   const openEventModal = (dateStr) => setEventModal({ date: dateStr, type: 'event', title: '', note: '' })
   const editEventModal = (ev) => setEventModal({ id: ev.id, date: ev.date, type: ev.type, title: ev.title, note: ev.note || '' })
@@ -533,6 +572,7 @@ function ScheduleTab({ employees, colorMap }) {
   const saveShift = async () => {
     if (!editing) return
     const existing = shiftFor(editing.employee.id, editing.date)
+    if (!existing && !(await okToSchedule(editing.employee, editing.date))) return
     if (existing) {
       await supabase.from('schedule').update({ start_time: start, end_time: end, is_lead: isLead }).eq('id', existing.id)
     } else {
@@ -585,6 +625,7 @@ function ScheduleTab({ employees, colorMap }) {
         await supabase.from('schedule').delete().eq('employee_id', emp.id).eq('date', dateStr)
         return
       }
+      if (!existing && !(await okToSchedule(emp, dateStr))) return
       const row = { employee_id: emp.id, date: dateStr, start_time: brush.start, end_time: brush.end, is_lead: existing?.is_lead || false }
       setShifts((list) => [...list.filter((x) => !(x.employee_id === emp.id && x.date === dateStr)), { id: existing?.id || `tmp-${emp.id}-${dateStr}`, ...row }])
       const { error } = await supabase.from('schedule').upsert(row, { onConflict: 'employee_id,date' })
@@ -625,15 +666,17 @@ function ScheduleTab({ employees, colorMap }) {
   const applyQuickFill = async () => {
     if (qfEmployeeIds.length === 0 || !qfFrom || !qfTo) return
     setQfApplying(true)
-    const [{ data: blockedRows }, { data: holidayRows }] = await Promise.all([
+    const [{ data: blockedRows }, { data: holidayRows }, rules] = await Promise.all([
       supabase.from('time_off').select('employee_id, date').gte('date', qfFrom).lte('date', qfTo),
       supabase.from('schedule_events').select('date').eq('type', 'holiday').gte('date', qfFrom).lte('date', qfTo),
+      loadUnavailability(qfFrom, qfTo),
     ])
     const blockedSet = new Set((blockedRows || []).map((b) => `${b.employee_id}_${b.date}`))
     const holidaySet = new Set((holidayRows || []).map((h) => h.date))
     const dayKeys = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
     const rows = []
     let skipped = 0
+    let skippedCant = 0
     const cur = parseLocalDate(qfFrom)
     const last = parseLocalDate(qfTo)
     while (cur <= last) {
@@ -647,24 +690,43 @@ function ScheduleTab({ employees, colorMap }) {
       }
       cur.setDate(cur.getDate() + 1)
     }
-    if (rows.length === 0) { setQfApplying(false); setQfResult(skipped > 0 ? `Skipped ${skipped} — holidays or booked-off days in that range.` : 'No matching days in that range.'); return }
+    const cant = rows.filter((r) => rules.some((u) => u.employee_id === r.employee_id && ruleCovers(u, r.date)))
+    if (cant.length > 0) {
+      const msg = `${cant.length} of these shifts ${cant.length === 1 ? 'falls' : 'fall'} on days the person said they can't work:\n\n${conflictLines(cant, nameById)}`
+      if (await askConfirm(msg, { title: "Can't work days", confirmLabel: 'Skip those days', cancelLabel: 'Schedule anyway' })) {
+        const drop = new Set(cant)
+        for (let i = rows.length - 1; i >= 0; i--) if (drop.has(rows[i])) rows.splice(i, 1)
+        skippedCant = cant.length
+      } else if (!(await askConfirm(`Schedule all ${cant.length} anyway, even though they said they can't work?`, { title: 'Are you sure?', confirmLabel: 'Yes, schedule them', cancelLabel: 'Cancel' }))) {
+        setQfApplying(false); return
+      }
+    }
+    if (rows.length === 0) { setQfApplying(false); setQfResult(skipped + skippedCant > 0 ? `Skipped ${skipped + skippedCant} — holidays, booked-off or can't-work days.` : 'No matching days in that range.'); return }
     const { error } = await supabase.from('schedule').upsert(rows, { onConflict: 'employee_id,date' })
     setQfApplying(false)
     if (error) {
       setQfResult('Something went wrong — please try again.')
     } else {
-      setQfResult(`Applied to ${rows.length} shift${rows.length === 1 ? '' : 's'}.${skipped > 0 ? ` Skipped ${skipped} (marked unavailable).` : ''}`)
+      setQfResult(`Applied to ${rows.length} shift${rows.length === 1 ? '' : 's'}.${skipped > 0 ? ` Skipped ${skipped} (marked unavailable).` : ''}${skippedCant > 0 ? ` Skipped ${skippedCant} (can't-work days).` : ''}`)
       refresh()
     }
   }
 
   const copyWeekForward = async () => {
     if (shifts.length === 0) return
-    if (!confirm('Copy this week\'s schedule to next week? Existing shifts next week for the same employee/day will be overwritten.')) return
-    const rows = shifts.map((s) => {
+    if (!(await askConfirm('Copy this week\'s schedule to next week? Existing shifts next week for the same employee/day will be overwritten.', { title: 'Copy week', confirmLabel: 'Copy' }))) return
+    let rows = shifts.map((s) => {
       const d = parseLocalDate(s.date); d.setDate(d.getDate() + 7)
       return { employee_id: s.employee_id, date: todayStr(d), start_time: s.start_time, end_time: s.end_time }
     })
+    const dates = rows.map((r) => r.date).sort()
+    const rules = await loadUnavailability(dates[0], dates[dates.length - 1])
+    const cant = rows.filter((r) => rules.some((u) => u.employee_id === r.employee_id && ruleCovers(u, r.date)))
+    if (cant.length > 0) {
+      const skip = await askConfirm(`Next week, ${cant.length === 1 ? 'this shift falls' : `${cant.length} shifts fall`} on days the person said they can't work:\n\n${conflictLines(cant, nameById)}`, { title: "Can't work days", confirmLabel: 'Skip those days', cancelLabel: 'Copy them anyway' })
+      if (skip) rows = rows.filter((r) => !cant.includes(r))
+      if (rows.length === 0) return
+    }
     await supabase.from('schedule').upsert(rows, { onConflict: 'employee_id,date' })
     refresh()
   }
@@ -735,6 +797,19 @@ function ScheduleTab({ employees, colorMap }) {
           </div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <button onClick={() => setUnavailOpen(true)} style={{
+            display: 'flex', alignItems: 'center', gap: 6, background: '#FFF', color: COLORS.textMuted,
+            border: `1px solid ${COLORS.inputLine}`, borderRadius: 10, padding: '9px 14px', fontWeight: 700, fontSize: 13,
+          }}>
+            <Ban size={15} /> Can't work
+          </button>
+          <button onClick={() => setCopyOpen(true)} disabled={shifts.length === 0 && events.length === 0} style={{
+            display: 'flex', alignItems: 'center', gap: 6, background: '#FFF', color: COLORS.textMuted,
+            border: `1px solid ${COLORS.inputLine}`, borderRadius: 10, padding: '9px 14px', fontWeight: 700, fontSize: 13,
+            opacity: shifts.length === 0 && events.length === 0 ? 0.5 : 1,
+          }}>
+            <Mail size={15} /> Copy for email
+          </button>
           {view === 'week' && (
             <button onClick={copyWeekForward} disabled={shifts.length === 0} style={{
               display: 'flex', alignItems: 'center', gap: 6, background: '#FFF', color: COLORS.textMuted,
@@ -798,7 +873,7 @@ function ScheduleTab({ employees, colorMap }) {
       {loading ? <div style={{ color: COLORS.textFaint, textAlign: 'center', padding: 40 }}>Loading…</div> : view === 'month' ? (
         <MonthCalendar
           gridRef={gridRef} dates={monthDates} employees={employees} colorMap={colorMap}
-          shiftFor={shiftFor} blockedFor={blockedFor} eventsFor={eventsFor}
+          shiftFor={shiftFor} blockedFor={blockedFor} eventsFor={eventsFor} unavailFor={unavailFor}
           onCell={tapCell} onDate={(dateStr) => { const ev = eventsFor(dateStr); ev.length ? editEventModal(ev[0]) : openEventModal(dateStr) }}
         />
       ) : (
@@ -844,21 +919,23 @@ function ScheduleTab({ employees, colorMap }) {
                   const s = shiftFor(emp.id, dateStr)
                   const blocked = blockedFor(emp.id, dateStr)
                   const holiday = isHoliday(dateStr)
+                  const cant = !s && !blocked && !holiday && unavailFor(emp.id, dateStr)
                   return (
                     <button
                       key={dateStr}
                       onClick={() => tapCell(emp, dateStr)}
                       disabled={holiday}
+                      title={cant ? `Can't work: ${describeRule(cant)}` : undefined}
                       style={{
                         minHeight: 48, borderRadius: 8,
-                        border: holiday ? `1px solid ${COLORS.cardLine}` : blocked ? `1px solid ${COLORS.rust}55` : s ? 'none' : `1px dashed ${COLORS.inputLine}`,
-                        background: holiday ? COLORS.bg : blocked ? `${COLORS.rust}14` : s ? `${colorMap[emp.id]}1A` : '#FFF',
-                        color: holiday ? COLORS.textFaint : blocked ? COLORS.rust : s ? colorMap[emp.id] : '#D1D5DB',
+                        border: holiday ? `1px solid ${COLORS.cardLine}` : blocked ? `1px solid ${COLORS.rust}55` : s ? (unavailFor(emp.id, dateStr) ? `2px solid ${COLORS.rust}` : 'none') : cant ? `1px dashed ${COLORS.rust}66` : `1px dashed ${COLORS.inputLine}`,
+                        background: holiday ? COLORS.bg : blocked ? `${COLORS.rust}14` : s ? `${colorMap[emp.id]}1A` : cant ? `${COLORS.rust}08` : '#FFF',
+                        color: holiday ? COLORS.textFaint : blocked ? COLORS.rust : s ? colorMap[emp.id] : cant ? `${COLORS.rust}AA` : '#D1D5DB',
                         fontSize: 11, fontWeight: 700, padding: 3, lineHeight: 1.35,
                         cursor: holiday ? 'default' : 'pointer',
                       }}
                     >
-                      {holiday ? '—' : blocked ? 'Off' : s ? <span className="mono">{s.is_lead && '⭐ '}{formatTime12h(s.start_time)}<br />{formatTime12h(s.end_time)}</span> : '+'}
+                      {holiday ? '—' : blocked ? 'Off' : cant ? "Can't" : s ? <span className="mono">{s.is_lead && '⭐ '}{formatTime12h(s.start_time)}<br />{formatTime12h(s.end_time)}</span> : '+'}
                     </button>
                   )
                 })}
@@ -881,6 +958,12 @@ function ScheduleTab({ employees, colorMap }) {
             </>
           ) : (
             <>
+              {unavailFor(editing.employee.id, editing.date) && (
+                <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start', background: `${COLORS.rust}10`, border: `1px solid ${COLORS.rust}40`, color: COLORS.rust, borderRadius: 10, padding: '10px 12px', fontSize: 13, fontWeight: 600, marginBottom: 14 }}>
+                  <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+                  <span>Said they can't work: {describeRule(unavailFor(editing.employee.id, editing.date))}</span>
+                </div>
+              )}
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 16 }}>
                 {presets.map(([a, b]) => {
                   const on = start === a && end === b
@@ -960,6 +1043,22 @@ function ScheduleTab({ employees, colorMap }) {
             }}>Save</button>
           </div>
         </Modal>
+      )}
+
+      {unavailOpen && (
+        <UnavailabilityModal employees={employees} nameById={nameById} onClose={() => setUnavailOpen(false)} onChanged={refresh} />
+      )}
+
+      {copyOpen && (
+        <ScheduleCopyModal
+          employees={employees}
+          dates={columns.map((d) => todayStr(d))}
+          periodLabel={view === 'month'
+            ? `${monthBase.toLocaleString('en-US', { month: 'long' })} ${monthBase.getFullYear()}`
+            : `the week of ${fmtShortDate(todayStr(weekDates[0]))} – ${fmtShortDate(todayStr(weekDates[6]))}`}
+          shiftFor={shiftFor} eventsFor={eventsFor}
+          onClose={() => setCopyOpen(false)}
+        />
       )}
 
       {customOpen && (
@@ -1043,7 +1142,7 @@ function ScheduleTab({ employees, colorMap }) {
 
 // Month as a calendar (Mon–Sun rows) so the whole month fits on one screen.
 // Each day lists every employee: tap a name line to fill / edit, tap the date for events.
-function MonthCalendar({ gridRef, dates, employees, colorMap, shiftFor, blockedFor, eventsFor, onCell, onDate }) {
+function MonthCalendar({ gridRef, dates, employees, colorMap, shiftFor, blockedFor, eventsFor, unavailFor, onCell, onDate }) {
   const lead = (dates[0].getDay() + 6) % 7
   const cells = [...Array(lead).fill(null), ...dates]
   while (cells.length % 7) cells.push(null)
@@ -1072,15 +1171,18 @@ function MonthCalendar({ gridRef, dates, employees, colorMap, shiftFor, blockedF
               {!holiday && employees.map((emp) => {
                 const s = shiftFor(emp.id, dateStr)
                 const off = blockedFor(emp.id, dateStr)
+                const cant = unavailFor(emp.id, dateStr)
                 return (
-                  <button key={emp.id} onClick={() => onCell(emp, dateStr)} title={emp.name} style={{
+                  <button key={emp.id} onClick={() => onCell(emp, dateStr)} title={cant ? `${emp.name} — can't work: ${describeRule(cant)}` : emp.name} style={{
+                    outline: s && cant ? `1.5px solid ${COLORS.rust}` : 'none',
                     display: 'flex', alignItems: 'center', gap: 4, width: '100%', border: 'none', borderRadius: 5, marginTop: 1,
                     padding: '2px 3px', minHeight: 18, background: s ? `${colorMap[emp.id]}1A` : 'transparent', minWidth: 0,
                   }}>
                     <span style={{ width: 6, height: 6, borderRadius: 999, background: colorMap[emp.id], flexShrink: 0 }} />
                     <span className="mono" style={{
                       fontSize: 10.5, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
-                      color: off ? COLORS.rust : s ? colorMap[emp.id] : '#D1D5DB',
+                      color: off ? COLORS.rust : s ? colorMap[emp.id] : cant ? `${COLORS.rust}99` : '#D1D5DB',
+                      textDecoration: !off && !s && cant ? 'line-through' : 'none',
                     }}>
                       {off ? 'Off' : s ? `${s.is_lead ? '★' : ''}${shiftLabel(s.start_time, s.end_time)}` : emp.name.split(' ')[0]}
                     </span>
@@ -1103,6 +1205,209 @@ function MonthCalendar({ gridRef, dates, employees, colorMap, shiftFor, blockedF
 }
 
 // ---------- Hours (all employees) ----------
+// ---------- "Can't work" list ----------
+// An employee says they can't come on certain days for a stretch of time
+// (e.g. Mondays and Wednesdays from Jan 5 to Feb 27, or every day of a trip).
+// Saved here; the schedule then asks again before anyone is put on those days.
+function UnavailabilityModal({ employees, nameById, onClose, onChanged }) {
+  const [rules, setRules] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [empId, setEmpId] = useState(employees[0]?.id || '')
+  const [from, setFrom] = useState(todayStr())
+  const [to, setTo] = useState(todayStr())
+  const [days, setDays] = useState([])
+  const [note, setNote] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [msg, setMsg] = useState('')
+
+  const load = async () => {
+    const { data } = await supabase.from('unavailability').select('*').gte('end_date', todayStr()).order('start_date')
+    setRules(data || [])
+    setLoading(false)
+  }
+  useEffect(() => { load() }, [])
+
+  const toggleDay = (d) => setDays((prev) => (prev.includes(d) ? prev.filter((x) => x !== d) : [...prev, d]))
+  const valid = empId && from && to && to >= from
+
+  const save = async () => {
+    if (!valid) return
+    setSaving(true); setMsg('')
+    const rule = { employee_id: empId, start_date: from, end_date: to, days, note: note.trim() || null }
+    const { error } = await supabase.from('unavailability').insert(rule)
+    if (error) { setSaving(false); setMsg('Could not save — please try again.'); return }
+    await logAction('add_unavailability', empId, `${nameById[empId]} can't work ${describeRule(rule)}`)
+    // Shifts already on the schedule for those days?
+    const { data: existing } = await supabase.from('schedule').select('id, employee_id, date').eq('employee_id', empId).gte('date', from).lte('date', to)
+    const clash = (existing || []).filter((x) => ruleCovers(rule, x.date)).sort((a, b) => a.date.localeCompare(b.date))
+    let removed = 0
+    if (clash.length > 0) {
+      const ok = await askConfirm(`${nameById[empId]} is already on the schedule for ${clash.length === 1 ? 'this day' : `these ${clash.length} days`}:\n\n${conflictLines(clash, nameById)}\n\nTake ${clash.length === 1 ? 'it' : 'them'} off the schedule?`, { title: 'Already scheduled', confirmLabel: 'Remove shifts', cancelLabel: 'Keep them' })
+      if (ok) {
+        await supabase.from('schedule').delete().in('id', clash.map((x) => x.id))
+        removed = clash.length
+      }
+    }
+    setSaving(false)
+    setDays([]); setNote('')
+    setMsg(`Saved.${removed ? ` Removed ${removed} shift${removed === 1 ? '' : 's'}.` : clash.length ? ` ${clash.length} existing shift${clash.length === 1 ? ' is' : 's are'} still on — marked in red.` : ''}`)
+    load(); onChanged()
+  }
+
+  const remove = async (rule) => {
+    if (!(await askConfirm(`Delete "${nameById[rule.employee_id]} — ${describeRule(rule)}"?`, { title: "Delete can't-work days", confirmLabel: 'Delete' }))) return
+    await supabase.from('unavailability').delete().eq('id', rule.id)
+    await logAction('remove_unavailability', rule.employee_id, `Removed: ${nameById[rule.employee_id]} can't work ${describeRule(rule)}`)
+    load(); onChanged()
+  }
+
+  const label = { fontSize: 12, color: COLORS.textMuted, marginBottom: 4 }
+  return (
+    <Modal title="Can't work days" onClose={onClose} maxWidth={460}>
+      <div style={{ fontSize: 13, color: COLORS.textMuted, marginBottom: 14 }}>
+        When someone says they can't come on certain days, save it here. The schedule will ask again if you put them on one of those days.
+      </div>
+
+      <div style={{ background: COLORS.bg, borderRadius: 12, padding: 14, marginBottom: 18 }}>
+        <label style={{ display: 'block', marginBottom: 10 }}>
+          <div style={label}>Employee</div>
+          <select value={empId} onChange={(e) => setEmpId(e.target.value)} style={{ ...inputStyle, background: '#FFF' }}>
+            {employees.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
+          </select>
+        </label>
+        <div style={{ display: 'flex', gap: 10, marginBottom: 10 }}>
+          <label style={{ flex: 1 }}><div style={label}>From</div><input type="date" lang="en-US" value={from} onChange={(e) => { setFrom(e.target.value); if (to < e.target.value) setTo(e.target.value) }} style={{ ...inputStyle, background: '#FFF' }} /></label>
+          <label style={{ flex: 1 }}><div style={label}>To</div><input type="date" lang="en-US" value={to} min={from} onChange={(e) => setTo(e.target.value)} style={{ ...inputStyle, background: '#FFF' }} /></label>
+        </div>
+        <div style={label}>Which days? (none picked = every day)</div>
+        <div style={{ display: 'flex', gap: 4, marginBottom: 10 }}>
+          {[1, 2, 3, 4, 5, 6, 0].map((d) => {
+            const on = days.includes(d)
+            return (
+              <button key={d} onClick={() => toggleDay(d)} style={{
+                flex: 1, padding: '8px 0', borderRadius: 8, border: `1px solid ${on ? COLORS.rust : COLORS.cardLine}`, fontSize: 12, fontWeight: 700,
+                background: on ? COLORS.rust : '#FFF', color: on ? '#FFF' : COLORS.textMuted,
+              }}>{DAYS[d]}</button>
+            )
+          })}
+        </div>
+        <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Reason (optional), e.g. exams" style={{ ...inputStyle, background: '#FFF', marginBottom: 12 }} />
+        <button onClick={save} disabled={!valid || saving} style={{
+          width: '100%', background: valid ? COLORS.navy : '#D1D5DB', color: COLORS.bg, border: 'none', borderRadius: 10, padding: 12, fontWeight: 700,
+        }}>{saving ? 'Saving…' : 'Save'}</button>
+        {msg && <div style={{ fontSize: 13, fontWeight: 700, color: msg.startsWith('Saved') ? COLORS.teal : COLORS.rust, marginTop: 10 }}>{msg}</div>}
+      </div>
+
+      <div style={{ fontSize: 13, fontWeight: 700, color: COLORS.textMuted, marginBottom: 8 }}>Saved (current and upcoming)</div>
+      {loading ? <div style={{ color: COLORS.textFaint, fontSize: 13 }}>Loading…</div> : rules.length === 0 ? (
+        <div style={{ color: COLORS.textFaint, fontSize: 13 }}>Nothing saved yet.</div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {rules.map((r) => (
+            <div key={r.id} style={{ display: 'flex', alignItems: 'center', gap: 10, border: `1px solid ${COLORS.cardLine}`, borderRadius: 10, padding: '8px 10px' }}>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 14, fontWeight: 700 }}>{nameById[r.employee_id] || 'Employee'}</div>
+                <div style={{ fontSize: 12.5, color: COLORS.textMuted }}>{describeRule(r)}</div>
+              </div>
+              <button onClick={() => remove(r)} title="Delete" style={{ background: 'transparent', border: 'none', color: COLORS.rust, padding: 4 }}><Trash2 size={16} /></button>
+            </div>
+          ))}
+        </div>
+      )}
+    </Modal>
+  )
+}
+
+// ---------- Copy schedule for an email ----------
+function ScheduleCopyModal({ employees, dates, periodLabel, shiftFor, eventsFor, onClose }) {
+  const [mode, setMode] = useState('day')
+  const [copied, setCopied] = useState('')
+  const timeText = (s) => `${formatTime12h(s.start_time)} – ${formatTime12h(s.end_time)}${s.is_lead ? ' (lead)' : ''}`
+
+  // [{ heading, lines: [text] }] — empty days/people are left out.
+  const buildSections = (mode) => {
+    if (mode === 'day') {
+      return dates.map((d) => {
+        const evs = eventsFor(d)
+        const holiday = evs.find((e) => e.type === 'holiday')
+        const lines = holiday ? [] : employees.map((emp) => { const s = shiftFor(emp.id, d); return s ? `${emp.name}: ${timeText(s)}` : null }).filter(Boolean)
+        const notes = evs.map((e) => `${e.type === 'holiday' ? 'Closed' : 'Note'}: ${e.title}${e.note ? ` (${e.note})` : ''}`)
+        return { heading: fmtDayDate(d), lines: [...notes, ...lines] }
+      }).filter((x) => x.lines.length > 0)
+    }
+    return employees.map((emp) => ({
+      heading: emp.name,
+      lines: dates.map((d) => { const s = shiftFor(emp.id, d); return s ? `${fmtDayDate(d)}: ${timeText(s)}` : null }).filter(Boolean),
+    })).filter((x) => x.lines.length > 0)
+  }
+  const sections = buildSections(mode)
+
+  const intro = `Hi team,\n\nHere is the schedule for ${periodLabel}.`
+  const outro = `Please let me know as soon as possible if you can't make a shift.\n\nThank you,\nMaster Daisy`
+  const buildText = (secs) => `${intro}\n\n${secs.map((x) => `${x.heading}\n${x.lines.map((l) => `  • ${l}`).join('\n')}`).join('\n\n')}\n\n${outro}`
+  const builtText = buildText(sections)
+  const [text, setText] = useState(builtText)
+  const switchMode = (k) => { setMode(k); setText(buildText(buildSections(k))) }
+
+  const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  const tableHtml = () => {
+    const cell = 'border:1px solid #ddd;padding:6px 10px;font-family:Arial,sans-serif;font-size:14px;vertical-align:top;text-align:left'
+    const rows = sections.map((x) => `<tr><th style="${cell};background:#f5f3ee;white-space:nowrap">${esc(x.heading)}</th><td style="${cell}">${x.lines.map(esc).join('<br>')}</td></tr>`).join('')
+    const para = (t) => `<p style="font-family:Arial,sans-serif;font-size:14px">${esc(t).replace(/\n/g, '<br>')}</p>`
+    return `${para(intro)}<table style="border-collapse:collapse">${rows}</table>${para(outro)}`
+  }
+
+  const writeClipboard = async (plain, html) => {
+    try {
+      if (html && window.ClipboardItem) {
+        await navigator.clipboard.write([new window.ClipboardItem({ 'text/plain': new Blob([plain], { type: 'text/plain' }), 'text/html': new Blob([html], { type: 'text/html' }) })])
+      } else {
+        await navigator.clipboard.writeText(plain)
+      }
+    } catch {
+      const ta = document.createElement('textarea'); ta.value = plain; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove()
+    }
+  }
+  const copy = async (kind) => {
+    if (kind === 'table') await writeClipboard(builtText, tableHtml())
+    else await writeClipboard(text)
+    setCopied(kind); setTimeout(() => setCopied(''), 1800)
+  }
+
+  const emails = employees.map((e) => (e.email || '').trim()).filter(Boolean)
+  const mailHref = `mailto:?${emails.length ? `bcc=${encodeURIComponent(emails.join(','))}&` : ''}subject=${encodeURIComponent(`Schedule for ${periodLabel}`)}&body=${encodeURIComponent(text)}`
+  const btn = { flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 10, padding: 11, fontWeight: 700, fontSize: 13.5 }
+
+  return (
+    <Modal title="Copy schedule for email" onClose={onClose} maxWidth={560}>
+      <div style={{ display: 'flex', background: COLORS.bg, borderRadius: 10, padding: 3, marginBottom: 12 }}>
+        {[['day', 'By day'], ['person', 'By person']].map(([k, l]) => (
+          <button key={k} onClick={() => switchMode(k)} style={{
+            flex: 1, background: mode === k ? COLORS.navy : 'transparent', color: mode === k ? COLORS.bg : COLORS.textMuted,
+            border: 'none', borderRadius: 7, padding: '7px 0', fontSize: 13, fontWeight: 700,
+          }}>{l}</button>
+        ))}
+      </div>
+      <div style={{ fontSize: 12, color: COLORS.textMuted, marginBottom: 4 }}>You can edit the text before copying.</div>
+      <textarea value={text} onChange={(e) => setText(e.target.value)} rows={14} style={{ ...inputStyle, fontSize: 13.5, lineHeight: 1.5, resize: 'vertical', fontFamily: 'inherit', marginBottom: 12 }} />
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <button onClick={() => copy('text')} style={{ ...btn, background: COLORS.navy, color: COLORS.bg, border: 'none' }}>
+          {copied === 'text' ? <CheckIcon size={15} /> : <Copy size={15} />} {copied === 'text' ? 'Copied' : 'Copy text'}
+        </button>
+        <button onClick={() => copy('table')} title="Pastes as a neat table in Gmail / Outlook (your edits above are not included)" style={{ ...btn, background: '#FFF', color: COLORS.navy, border: `1px solid ${COLORS.cardLine}` }}>
+          {copied === 'table' ? <CheckIcon size={15} /> : <Copy size={15} />} {copied === 'table' ? 'Copied' : 'Copy as table'}
+        </button>
+        <a href={mailHref} style={{ ...btn, background: '#FFF', color: COLORS.navy, border: `1px solid ${COLORS.cardLine}`, textDecoration: 'none' }}>
+          <Mail size={15} /> Open email
+        </a>
+      </div>
+      <div style={{ fontSize: 12, color: COLORS.textFaint, marginTop: 8 }}>
+        "Open email" starts a new email with the text, {emails.length ? `addressed (BCC) to ${emails.length} employee${emails.length === 1 ? '' : 's'}` : 'no employee emails on file yet'}.
+      </div>
+    </Modal>
+  )
+}
+
 function HoursTab({ employees }) {
   const [monthOffset, setMonthOffset] = useState(0)
   const [who, setWho] = useState('all')
