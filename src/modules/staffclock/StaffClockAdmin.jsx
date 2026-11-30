@@ -1327,6 +1327,12 @@ function ScheduleCopyModal({ employees, startMonth, onClose }) {
   const [data, setData] = useState(null) // { shifts, events }
   const imgRef = useRef(null)
   const [imgBusy, setImgBusy] = useState(false)
+  const [preview, setPreview] = useState(null) // { blob, url, base64 }
+  const withEmail = employees.filter((e) => (e.email || '').trim())
+  const [sendTo, setSendTo] = useState(() => withEmail.map((e) => e.id))
+  const [sendCopy, setSendCopy] = useState(true)
+  const [sending, setSending] = useState('') // '' | 'all' | employee id
+  const [sendMsg, setSendMsg] = useState('')
   const dates = useMemo(() => getMonthDates(ym.y, ym.m).map((d) => todayStr(d)), [ym])
   const periodLabel = new Date(ym.y, ym.m, 1).toLocaleString('en-US', { month: 'long', year: 'numeric' })
   const shiftFor = (empId, d) => data?.shifts.find((x) => x.employee_id === empId && x.date === d)
@@ -1406,9 +1412,54 @@ function ScheduleCopyModal({ employees, startMonth, onClose }) {
     return { d, holiday, ev, cells }
   }).filter((r) => r.holiday || r.ev || r.cells.some(Boolean))
   const makePng = async () => {
+    if (preview) return preview.blob
     const canvas = await html2canvas(imgRef.current, { backgroundColor: '#FFFFFF', scale: 2 })
     return new Promise((res) => canvas.toBlob(res, 'image/png'))
   }
+  // Draw the picture once the month has loaded, so it can be shown here.
+  useEffect(() => {
+    if (!data) return undefined
+    let live = true; let url = null
+    setPreview(null)
+    const t = setTimeout(async () => {
+      const canvas = await html2canvas(imgRef.current, { backgroundColor: '#FFFFFF', scale: 2 })
+      const base64 = canvas.toDataURL('image/png').split(',')[1]
+      const blob = await new Promise((res) => canvas.toBlob(res, 'image/png'))
+      if (!live || !blob) return
+      url = URL.createObjectURL(blob)
+      setPreview({ blob, url, base64 })
+    }, 80)
+    return () => { live = false; clearTimeout(t); if (url) URL.revokeObjectURL(url) }
+  }, [data])
+
+  // Email the picture: one email per person (addresses aren't shared).
+  const sendEmail = async (ids, key) => {
+    if (!preview || ids.length === 0) return
+    const people = withEmail.filter((e) => ids.includes(e.id))
+    setSending(key); setSendMsg('')
+    try {
+      let to = people.map((e) => e.email.trim().toLowerCase())
+      if (sendCopy) {
+        const { data: settings } = await supabase.from('admin_settings').select('notify_email').eq('id', 1).single()
+        if (settings?.notify_email) to.push(settings.notify_email.trim().toLowerCase())
+      }
+      to = [...new Set(to)]
+      const { error } = await emailScheduleImage(
+        to,
+        `Staff schedule for ${periodLabel}`,
+        `Hi ${people.length === 1 ? people[0].name.split(' ')[0] : 'team'},\n\nAttached is the staff schedule for ${periodLabel}.\n\nPlease let me know as soon as possible if you can't make a shift.\n\nThank you,\nMaster Daisy`,
+        `schedule-${periodLabel.replace(' ', '-')}.png`,
+        preview.base64,
+      )
+      if (error) throw error
+      await logAction('email_schedule', people.length === 1 ? people[0].id : null, `Emailed the ${periodLabel} schedule picture to ${people.map((e) => e.name).join(', ')}`)
+      setSendMsg(`Sent to ${people.length === 1 ? people[0].name : `${people.length} employees`}${sendCopy ? ' (copy to you)' : ''}.`)
+    } catch {
+      setSendMsg('Could not send. Please try again.')
+    }
+    setSending('')
+  }
+
   const copyImage = async () => {
     setImgBusy(true)
     try {
@@ -1442,15 +1493,11 @@ function ScheduleCopyModal({ employees, startMonth, onClose }) {
         <div style={{ fontSize: 16, fontWeight: 800, minWidth: 150, textAlign: 'center' }}>{periodLabel}</div>
         <button onClick={() => moveMonth(1)} style={navBtnStyle}><ChevronRight size={18} /></button>
       </div>
-      <div style={{ display: 'flex', background: COLORS.bg, borderRadius: 10, padding: 3, marginBottom: 12 }}>
-        {[['day', 'By day'], ['person', 'By person']].map(([k, l]) => (
-          <button key={k} onClick={() => switchMode(k)} style={{
-            flex: 1, background: mode === k ? COLORS.navy : 'transparent', color: mode === k ? COLORS.bg : COLORS.textMuted,
-            border: 'none', borderRadius: 7, padding: '7px 0', fontSize: 13, fontWeight: 700,
-          }}>{l}</button>
-        ))}
+      <div style={{ border: `1px solid ${COLORS.cardLine}`, borderRadius: 10, background: COLORS.bg, padding: 6, marginBottom: 10, minHeight: 120, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        {preview
+          ? <img src={preview.url} alt={`Staff schedule for ${periodLabel}`} style={{ maxWidth: '100%', maxHeight: 420, borderRadius: 6, display: 'block' }} />
+          : <span style={{ color: COLORS.textFaint, fontSize: 13 }}>Making the picture…</span>}
       </div>
-      <div style={{ fontSize: 13, fontWeight: 700, color: COLORS.textMuted, marginBottom: 6 }}>Picture</div>
       <div style={{ display: 'flex', gap: 8, marginBottom: 18 }}>
         <button onClick={copyImage} disabled={!data || imgBusy} style={{ ...btn, background: COLORS.navy, color: COLORS.bg, border: 'none' }}>
           {copied === 'image' ? <CheckIcon size={15} /> : <Copy size={15} />} {copied === 'image' ? 'Copied — paste in email' : imgBusy ? 'Making…' : 'Copy image'}
@@ -1459,6 +1506,41 @@ function ScheduleCopyModal({ employees, startMonth, onClose }) {
           <Download size={15} /> Save image
         </button>
       </div>
+
+      <div style={{ fontSize: 13, fontWeight: 700, color: COLORS.textMuted, marginBottom: 6 }}>Email the picture</div>
+      {withEmail.length === 0 ? (
+        <div style={{ fontSize: 13, color: COLORS.textFaint, marginBottom: 18 }}>No employee emails on file yet — add them in Employees.</div>
+      ) : (
+        <div style={{ border: `1px solid ${COLORS.cardLine}`, borderRadius: 10, padding: 10, marginBottom: 18 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
+            <button onClick={() => setSendTo(withEmail.map((e) => e.id))} style={{ background: 'transparent', border: 'none', color: COLORS.teal, fontSize: 12, fontWeight: 700, padding: 0 }}>Select all</button>
+            <button onClick={() => setSendTo([])} style={{ background: 'transparent', border: 'none', color: COLORS.textFaint, fontSize: 12, fontWeight: 700, padding: 0 }}>Clear</button>
+          </div>
+          {withEmail.map((emp) => (
+            <div key={emp.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 0', borderTop: `1px solid ${COLORS.cardLine}` }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0, cursor: 'pointer' }}>
+                <input type="checkbox" checked={sendTo.includes(emp.id)} onChange={() => setSendTo((p) => (p.includes(emp.id) ? p.filter((x) => x !== emp.id) : [...p, emp.id]))} />
+                <span style={{ fontSize: 14, fontWeight: 600 }}>{emp.name}</span>
+                <span style={{ fontSize: 12, color: COLORS.textFaint, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{emp.email}</span>
+              </label>
+              <button onClick={() => sendEmail([emp.id], emp.id)} disabled={!preview || !!sending} style={{
+                background: '#FFF', color: COLORS.navy, border: `1px solid ${COLORS.cardLine}`, borderRadius: 8, padding: '5px 10px', fontSize: 12.5, fontWeight: 700,
+                opacity: !preview || sending ? 0.5 : 1,
+              }}>{sending === emp.id ? 'Sending…' : 'Send'}</button>
+            </div>
+          ))}
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: COLORS.textMuted, margin: '8px 0 10px' }}>
+            <input type="checkbox" checked={sendCopy} onChange={(e) => setSendCopy(e.target.checked)} /> Send me a copy too
+          </label>
+          <button onClick={() => sendEmail(sendTo, 'all')} disabled={!preview || !!sending || sendTo.length === 0} style={{
+            ...btn, width: '100%', background: sendTo.length && preview ? COLORS.amber : '#D1D5DB', color: COLORS.navy, border: 'none',
+          }}>
+            <Mail size={15} /> {sending === 'all' ? 'Sending…' : `Send to ${sendTo.length} selected`}
+          </button>
+          {sendMsg && <div style={{ fontSize: 13, fontWeight: 700, color: sendMsg.startsWith('Sent') ? COLORS.teal : COLORS.rust, marginTop: 8 }}>{sendMsg}</div>}
+          <div style={{ fontSize: 11.5, color: COLORS.textFaint, marginTop: 6 }}>Each person gets their own email, so no one sees the other addresses.</div>
+        </div>
+      )}
       {/* The picture itself (drawn off-screen). */}
       <div style={{ position: 'fixed', left: -10000, top: 0 }}>
         <div ref={imgRef} style={{ background: '#FFF', padding: 20, fontFamily: 'Arial, sans-serif', color: '#1C2333', width: 'max-content', minWidth: 520 }}>
@@ -1493,7 +1575,15 @@ function ScheduleCopyModal({ employees, startMonth, onClose }) {
         </div>
       </div>
 
-      <div style={{ fontSize: 13, fontWeight: 700, color: COLORS.textMuted, marginBottom: 6 }}>Text</div>
+      <div style={{ fontSize: 13, fontWeight: 700, color: COLORS.textMuted, marginBottom: 6 }}>Or copy as text</div>
+      <div style={{ display: 'flex', background: COLORS.bg, borderRadius: 10, padding: 3, marginBottom: 12 }}>
+        {[['day', 'By day'], ['person', 'By person']].map(([k, l]) => (
+          <button key={k} onClick={() => switchMode(k)} style={{
+            flex: 1, background: mode === k ? COLORS.navy : 'transparent', color: mode === k ? COLORS.bg : COLORS.textMuted,
+            border: 'none', borderRadius: 7, padding: '7px 0', fontSize: 13, fontWeight: 700,
+          }}>{l}</button>
+        ))}
+      </div>
       <div style={{ fontSize: 12, color: COLORS.textMuted, marginBottom: 4 }}>You can edit the text before copying.</div>
       <textarea value={data ? text : 'Loading…'} readOnly={!data} onChange={(e) => setText(e.target.value)} rows={14} style={{ ...inputStyle, fontSize: 13.5, lineHeight: 1.5, resize: 'vertical', fontFamily: 'inherit', marginBottom: 12 }} />
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
