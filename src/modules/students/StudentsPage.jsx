@@ -77,6 +77,7 @@ export default function StudentsPage() {
   const [search, setSearch] = useState('');
   const [beltFilter, setBeltFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('active');
+  const [payFilter, setPayFilter] = useState('all'); // all | card | manual | subsidy | hold
   const [cancelFor, setCancelFor] = useState(null);
   const [poeFor, setPoeFor] = useState(null);
   const [profileId, setProfileIdRaw] = useState(() => {
@@ -295,25 +296,25 @@ export default function StudentsPage() {
     return m;
   }, [students]);
   // Status column: on hold / withdrawn; otherwise how the family pays —
-  // Manual (green) or Card pay (blue); subsidy kids get the same label in purple.
+  // Manual (green) or Card pay (blue) — plus a purple chip for subsidy kids.
   // Other notes (family discount, credit) go in "+n" with a tooltip.
   const StatusChips = ({ s }) => {
     const fam = families[s.customer_id];
     const state = s.status === 'withdrawn' ? <Badge c={GREY}>Withdrawn</Badge> : onHold(s, todayISO()) ? (
       <Badge c={AMBER} title={`${s.hold_reason || 'On hold'} — until ${s.hold_until}`}>On hold · {new Date(s.hold_until + 'T00:00:00').toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })}</Badge>
     ) : null;
-    // Subsidy kids (approved): same Manual / Card pay label, in purple; the grant is in the tooltip.
-    const subsidized = s.subsidy && s.subsidy_status !== 'pending';
-    const grant = subsidized ? ` · ${(s.subsidy_name || 'Subsidy').trim()}${s.subsidy_end_date ? ` until ${s.subsidy_end_date}` : ''}` : '';
     const pay = s.billing_exempt ? (
       <Badge c={GREY} title="Staff — no invoices">Staff</Badge>
     ) : fam?.payment_type === 'manual' ? (
-      <Badge c={subsidized ? PURPLE : GREEN} title={`Pays manually (debit / cash / e-transfer)${grant}`}>Manual</Badge>
+      <Badge c={GREEN} title="Pays manually (debit / cash / e-transfer)">Manual</Badge>
     ) : (
-      <Badge c={subsidized ? PURPLE : BLUE} title={`${fam?.card_last4 ? `Pre-authorized card ···${fam.card_last4}` : 'Pre-authorized credit card'}${grant}`}>Card pay</Badge>
+      <Badge c={BLUE} title={fam?.card_last4 ? `Pre-authorized card ···${fam.card_last4}` : 'Pre-authorized credit card'}>Card pay</Badge>
     );
-    const subsidy = s.subsidy && s.subsidy_status === 'pending' && (
-      <Badge c={AMBER} title={`Applied ${s.subsidy_applied_on || '?'}`}>{(s.subsidy_name || 'Subsidy').trim()} — waiting</Badge>
+    // Subsidy kids: a purple chip with the grant's name (amber while waiting for approval).
+    const subsidy = s.subsidy && (
+      <Badge c={s.subsidy_status === 'pending' ? AMBER : PURPLE} title={s.subsidy_status === 'pending' ? `Applied ${s.subsidy_applied_on || '?'} — waiting` : `Subsidy${s.subsidy_end_date ? ` until ${s.subsidy_end_date}` : ''}`}>
+        {(s.subsidy_name || 'Subsidy').trim()}{s.subsidy_status === 'pending' ? ' — waiting' : ''}
+      </Badge>
     );
     const notes = [
       s.family_discount && 'Family -20%',
@@ -333,7 +334,18 @@ export default function StudentsPage() {
       {s.reregistration_fee_due && <div style={{ fontSize: 'var(--dp-text-caption)', color: 'var(--dp-warning)' }}>+ re-registration fee</div>}
     </div>
   );
-  const filtered = useMemo(() => {
+  // Quick filter buttons (Card pay / Manual / Subsidy / On hold), counted on the
+  // list as it is after search, belt and status.
+  const payKinds = (s) => {
+    const fam = families[s.customer_id];
+    return {
+      card: !s.billing_exempt && fam?.payment_type !== 'manual',
+      manual: !s.billing_exempt && fam?.payment_type === 'manual',
+      subsidy: !!s.subsidy,
+      hold: onHold(s, todayISO()),
+    };
+  };
+  const baseList = useMemo(() => {
     return students.filter((s) => {
       const fam = families[s.customer_id];
       // Name, guardian, class, email or phone — also when typed with the Korean keyboard on.
@@ -343,6 +355,12 @@ export default function StudentsPage() {
       return matchesSearch && matchesBelt && matchesStatus;
     });
   }, [students, families, search, beltFilter, statusFilter]);
+  const payCounts = useMemo(() => {
+    const n = { all: baseList.length, card: 0, manual: 0, subsidy: 0, hold: 0 };
+    baseList.forEach((s) => Object.entries(payKinds(s)).forEach(([k, v]) => v && n[k]++));
+    return n;
+  }, [baseList, families]);
+  const filtered = useMemo(() => (payFilter === 'all' ? baseList : baseList.filter((s) => payKinds(s)[payFilter])), [baseList, payFilter, families]);
 
   function beltMeta(belt) {
     return BELTS.find((b) => b.value === belt) || BELTS[0];
@@ -480,6 +498,43 @@ export default function StudentsPage() {
           <option value="withdrawn">Withdrawn</option>
           <option value="all">All</option>
         </select>
+      </div>
+
+      <div role="group" aria-label="Show" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, margin: '-4px 0 14px' }}>
+        {[
+          ['all', 'All', null],
+          ['card', 'Card pay', BLUE],
+          ['manual', 'Manual', GREEN],
+          ['subsidy', 'Subsidy', PURPLE],
+          ['hold', 'On hold', AMBER],
+        ].map(([k, label, c]) => {
+          const on = payFilter === k;
+          return (
+            <button
+              key={k}
+              aria-pressed={on}
+              onClick={() => setPayFilter(k)}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                minHeight: 32,
+                padding: '3px 12px',
+                borderRadius: 'var(--dp-radius-pill)',
+                border: `1px solid ${on ? (c ? c[0] : 'var(--dp-ink)') : 'var(--dp-line)'}`,
+                background: on ? (c ? c[1] : 'var(--dp-canvas)') : 'var(--dp-paper)',
+                color: on && c ? c[0] : 'var(--dp-ink)',
+                fontFamily: 'inherit',
+                fontSize: 'var(--dp-text-label)',
+                fontWeight: on ? 600 : 400,
+                cursor: 'pointer',
+              }}
+            >
+              {c && <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: 999, background: c[0] }} />}
+              {label} <span style={{ color: on && c ? c[0] : 'var(--dp-ink-soft)', fontVariantNumeric: 'tabular-nums' }}>{payCounts[k]}</span>
+            </button>
+          );
+        })}
       </div>
 
       {error && <p style={{ color: 'var(--dp-danger)', fontSize: 13 }}>{error}</p>}
