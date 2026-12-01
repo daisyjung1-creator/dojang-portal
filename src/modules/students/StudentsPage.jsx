@@ -312,8 +312,8 @@ export default function StudentsPage() {
     );
     // Subsidy kids: a purple chip with the grant's name (amber while waiting for approval).
     const subsidy = s.subsidy && (
-      <Badge c={s.subsidy_status === 'pending' ? AMBER : PURPLE} title={s.subsidy_status === 'pending' ? `Applied ${s.subsidy_applied_on || '?'} — waiting` : `Subsidy${s.subsidy_end_date ? ` until ${s.subsidy_end_date}` : ''}`}>
-        {(s.subsidy_name || 'Subsidy').trim()}{s.subsidy_status === 'pending' ? ' — waiting' : ''}
+      <Badge c={s.subsidy_status === 'pending' ? AMBER : PURPLE} title={s.subsidy_status === 'pending' ? `Applied ${s.subsidy_applied_on || '?'} — waiting` : s.subsidy_status === 'upcoming' ? `Starts ${s.subsidy_start_date}` : `Subsidy${s.subsidy_end_date ? ` until ${s.subsidy_end_date}` : ''}`}>
+        {(s.subsidy_name || 'Subsidy').trim()}{s.subsidy_status === 'pending' ? ' — waiting' : s.subsidy_status === 'upcoming' ? ' — later' : ''}
       </Badge>
     );
     const notes = [
@@ -863,6 +863,7 @@ export default function StudentsPage() {
                     <option value="">Not tracked</option>
                     <option value="pending">Waiting for approval</option>
                     <option value="approved">Approved</option>
+                    <option value="upcoming">Approved — starts later</option>
                     <option value="denied">Not approved</option>
                   </select>
                 </Field>
