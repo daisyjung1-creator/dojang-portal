@@ -85,6 +85,20 @@ function toBase64(bytes: Uint8Array) {
 // Files attached in the portal (email_attachments), by id. Cached for this
 // run so a group email loads each file once.
 const attachmentCache = new Map<string, { filename: string; content: string } | null>();
+// Photos (jpg, png, gif, webp) are shown inside the email body: each gets a
+// content id that the body's <img src="cid:…"> points at. Other files stay attachments.
+const IMAGE_FILE = /\.(jpe?g|png|gif|webp)$/i;
+function inlineImages(files: { filename: string; content: string }[]) {
+  const ids: string[] = [];
+  const out = files.map((f, i) => {
+    if (!IMAGE_FILE.test(f.filename)) return f;
+    const id = `photo${i + 1}`;
+    ids.push(id);
+    return { ...f, content_id: id };
+  });
+  return { files: out, ids };
+}
+
 async function loadAttachments(ids: unknown): Promise<{ filename: string; content: string }[]> {
   const list = Array.isArray(ids) ? ids.filter((x) => typeof x === 'string').slice(0, 10) : [];
   const out: { filename: string; content: string }[] = [];
@@ -235,13 +249,14 @@ async function processEmailQueue(record: any) {
     const s = await loadSettings();
     const subject = String(record.payload?.subject || s.business_name || 'Message');
     const extra: Record<string, unknown> = s.email ? { reply_to: s.email } : {};
-    const files = await loadAttachments(record.payload?.attachments);
+    const inline = inlineImages(await loadAttachments(record.payload?.attachments));
+    const files = inline.files;
     if (files.length) extra.attachments = files;
     // Keep a copy in the dojang's own inbox: one-to-one messages get a hidden
     // copy (BCC); a group email sends one copy of the original once, below.
     const ownCopy = s.email && !splitEmails(record.recipient_email).includes(String(s.email).toLowerCase());
     if (ownCopy && record.type !== 'broadcast') extra.bcc = [s.email];
-    await sendEmail(record.recipient_email, subject, plainTextEmailHtml(String(record.payload?.message || ''), s), extra);
+    await sendEmail(record.recipient_email, subject, plainTextEmailHtml(String(record.payload?.message || ''), s, inline.ids), extra);
     if (ownCopy && record.type === 'broadcast' && record.broadcast_id) await sendBroadcastCopy(record.broadcast_id, s, files, record);
     if (record.type === 'tryout_confirmation' && record.payload?.tryout_id) {
       await supabase.from('tryouts').update({ confirmation_sent: true }).eq('id', record.payload.tryout_id);
@@ -253,7 +268,7 @@ async function processEmailQueue(record: any) {
 // goes out (the update only succeeds once, so parallel sends can't double it).
 // The copy is the real email the first family got (names filled in), not the
 // template with {guardian} / {student}.
-async function sendBroadcastCopy(broadcastId: string, s: Record<string, any>, files: { filename: string; content: string }[] = [], sample?: any) {
+async function sendBroadcastCopy(broadcastId: string, s: Record<string, any>, files: { filename: string; content: string; content_id?: string }[] = [], sample?: any) {
   const { data: b } = await supabase
     .from('email_broadcasts')
     .update({ copy_sent_at: new Date().toISOString() })
@@ -270,7 +285,8 @@ async function sendBroadcastCopy(broadcastId: string, s: Record<string, any>, fi
     ? `[Your copy — sent to ${b.audience || 'families'}, ${b.recipient_count} ${many ? 'families' : 'family'}, ${when}. ${many ? `Below is the email sent to ${to}; each family's copy has their own names.` : `Below is exactly what ${to} received.`}]\n\n`
     : `[Your copy — sent to ${b.audience || 'families'}, ${b.recipient_count} ${many ? 'families' : 'family'}, ${when} — each parent's copy has their own name in place of {guardian} / {student}.]\n\n`;
   try {
-    await sendEmail(s.email, `[Copy] ${b.subject}`, plainTextEmailHtml(head + (real || String(b.message || '')), s), files.length ? { attachments: files } : {});
+    const ids = files.filter((f: any) => f.content_id).map((f: any) => f.content_id);
+    await sendEmail(s.email, `[Copy] ${b.subject}`, plainTextEmailHtml(head + (real || String(b.message || '')), s, ids), files.length ? { attachments: files } : {});
   } catch (e) {
     console.error('broadcast copy failed', e);
   }

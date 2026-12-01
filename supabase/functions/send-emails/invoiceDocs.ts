@@ -454,8 +454,15 @@ export function textBlocks(message: string) {
 }
 
 // Plain-text message (as typed in the portal) → the card-style email.
-export function plainTextEmailHtml(message: string, s: Settings) {
-  return shell(textBlocks(message), s);
+// imageIds: content ids of attached photos, shown in the body (after the
+// message, before the "Kind regards" sign-off) instead of only as attachments.
+export function plainTextEmailHtml(message: string, s: Settings, imageIds: string[] = []) {
+  if (!imageIds.length) return shell(textBlocks(message), s);
+  const { body, signoff } = splitSignoff(message);
+  const imgs = imageIds
+    .map((id) => `<img src="cid:${esc(id)}" alt="" width="520" style="display:block;width:100%;max-width:520px;height:auto;border:0;border-radius:8px;margin:0 0 16px">`)
+    .join('');
+  return shell(textBlocks(body) + imgs + (signoff ? textBlocks(signoff) : ''), s);
 }
 
 // kind: 'new' (first invoice, no card saved yet), 'preauth' (card on file) or 'manual'.
