@@ -130,7 +130,7 @@ export default function StudentsPage() {
     setLoading(true);
     const [{ data, error: fetchError }, { data: fams }, { data: credits }, { data: owing }] = await Promise.all([
       supabase.from('students').select('*').order('name'),
-      supabase.from('customers').select('id, name, payment_type, email, phone'),
+      supabase.from('customers').select('id, name, payment_type, email, phone, card_last4'),
       supabase.from('customer_credit').select('customer_id, credit').neq('credit', 0),
       supabase.from('invoice_summary').select('customer_id, balance').eq('voided', false).gt('balance', 0),
     ]);
@@ -294,29 +294,35 @@ export default function StudentsPage() {
     students.forEach((x) => x.customer_id && x.status !== 'withdrawn' && (m[x.customer_id] ||= []).push(x));
     return m;
   }, [students]);
-  // Status column: membership state first, then money / subsidy notes.
-  // Status column: membership state, then the first note (subsidy, manual pay, …); the rest as "+n" with a tooltip.
+  // Status column: on hold / withdrawn; otherwise how the family pays —
+  // Manual (green) or Card pay (blue) — plus a purple chip for subsidy kids.
+  // Other notes (family discount, credit) go in "+n" with a tooltip.
   const StatusChips = ({ s }) => {
     const fam = families[s.customer_id];
     const state = s.status === 'withdrawn' ? <Badge c={GREY}>Withdrawn</Badge> : onHold(s, todayISO()) ? (
       <Badge c={AMBER} title={`${s.hold_reason || 'On hold'} — until ${s.hold_until}`}>On hold · {new Date(s.hold_until + 'T00:00:00').toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })}</Badge>
-    ) : null; // active is the normal case — only show it when there's nothing else to say
+    ) : null;
+    const pay = s.billing_exempt ? (
+      <Badge c={GREY} title="Staff — no invoices">Staff</Badge>
+    ) : fam?.payment_type === 'manual' ? (
+      <Badge c={GREEN} title="Pays manually (debit / cash / e-transfer)">Manual</Badge>
+    ) : (
+      <Badge c={BLUE} title={fam?.card_last4 ? `Pre-authorized card ···${fam.card_last4}` : 'Pre-authorized credit card'}>Card pay</Badge>
+    );
+    const subsidy = s.subsidy && (
+      <Badge c={s.subsidy_status === 'pending' ? AMBER : PURPLE} title={s.subsidy_status === 'pending' ? `Applied ${s.subsidy_applied_on || '?'} — waiting` : `until ${s.subsidy_end_date || '?'}`}>
+        {(s.subsidy_name || 'Subsidy').trim()}{s.subsidy_status === 'pending' ? ' — waiting' : ''}
+      </Badge>
+    );
     const notes = [
-      s.subsidy && s.subsidy_status === 'pending' && { c: AMBER, t: `${(s.subsidy_name || 'Subsidy').trim()} — waiting`, tip: `Applied ${s.subsidy_applied_on || '?'}` },
-      s.subsidy && s.subsidy_status !== 'pending' && { c: GREEN, t: (s.subsidy_name || 'Subsidy').trim(), tip: `until ${s.subsidy_end_date || '?'}` },
-      fam?.payment_type === 'manual' && !s.billing_exempt && { c: GREY, t: 'Manual pay', tip: 'Pays manually (debit / cash)' },
-      s.family_discount && { c: GREY, t: 'Family -20%', tip: 'Big family discount' },
-      fam?.credit > 0.004 && { c: GREEN, t: `Credit $${Number(fam.credit).toFixed(2)}`, tip: 'Family account credit — used on the next invoice' },
+      s.family_discount && 'Family -20%',
+      fam?.credit > 0.004 && `Credit $${Number(fam.credit).toFixed(2)}`,
     ].filter(Boolean);
     return (
       <div style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', gap: 4 }}>
-        {state}
-        {!state && !notes.length && <Badge c={GREEN}>Active</Badge>}
-        {/* One chip, then "+n": on hold / withdrawn take the slot before any note. */}
-        {!state && notes[0] && <Badge c={notes[0].c} title={notes[0].tip}>{notes[0].t}</Badge>}
-        {(state ? notes : notes.slice(1)).length > 0 && (
-          <span title={(state ? notes : notes.slice(1)).map((n) => n.t).join(', ')} style={{ fontSize: 12, color: 'var(--dp-ink-soft)' }}>+{(state ? notes : notes.slice(1)).length}</span>
-        )}
+        {state || pay}
+        {subsidy}
+        {notes.length > 0 && <span title={notes.join(', ')} style={{ fontSize: 12, color: 'var(--dp-ink-soft)' }}>+{notes.length}</span>}
       </div>
     );
   };
@@ -530,10 +536,10 @@ export default function StudentsPage() {
               <tr>
                 <th>Student</th>
                 <th>Guardian</th>
-                <th>Classes</th>
                 <th>Medical</th>
                 <th>Billing</th>
                 <th>Status</th>
+                <th>Classes</th>
                 {isAdmin && <th style={{ width: 44 }}></th>}
               </tr>
             </thead>
@@ -571,13 +577,6 @@ export default function StudentsPage() {
                       )}
                     </td>
                     <td>
-                      <div style={{ display: 'flex', flexWrap: 'nowrap', gap: 4 }}>
-                        {splitClasses(s.class_name).slice(0, 2).map((c) => <ClassChip key={c} name={c} size={12} />)}
-                        {splitClasses(s.class_name).length > 2 && <span title={splitClasses(s.class_name).slice(2).join(', ')} style={{ fontSize: 12, color: 'var(--dp-ink-soft)', alignSelf: 'center' }}>+{splitClasses(s.class_name).length - 2}</span>}
-                        {!s.class_name && '—'}
-                      </div>
-                    </td>
-                    <td>
                       {med ? (
                         <button
                           onClick={() => notice(med, { title: `${s.name} — medical` })}
@@ -602,6 +601,13 @@ export default function StudentsPage() {
                       )}
                     </td>
                     <td><StatusChips s={s} /></td>
+                    <td>
+                      <div style={{ display: 'flex', flexWrap: 'nowrap', gap: 4 }}>
+                        {splitClasses(s.class_name).slice(0, 2).map((c) => <ClassChip key={c} name={c} size={12} />)}
+                        {splitClasses(s.class_name).length > 2 && <span title={splitClasses(s.class_name).slice(2).join(', ')} style={{ fontSize: 12, color: 'var(--dp-ink-soft)', alignSelf: 'center' }}>+{splitClasses(s.class_name).length - 2}</span>}
+                        {!s.class_name && '—'}
+                      </div>
+                    </td>
                     {isAdmin && (
                       <td>
                         <button aria-label={`Edit ${s.name}`} className="dp-btn" style={{ width: 36, minHeight: 36, padding: 0, justifyContent: 'center' }} onClick={() => openEdit(s)}>
@@ -990,6 +996,8 @@ function SectionLabel({ children }) {
 const GREY = ['var(--dp-ink-soft)', 'var(--dp-canvas)'];
 const GREEN = ['var(--dp-success)', 'var(--dp-success-tint)'];
 const AMBER = ['var(--dp-warning)', 'var(--dp-warning-tint)'];
+const BLUE = ['#1E4E8C', '#E6EEF8'];
+const PURPLE = ['#6B3FA0', '#F1EAF8'];
 function Badge({ c, title, children }) {
   return <span title={title} style={{ display: 'inline-block', margin: 0, fontSize: 'var(--dp-text-caption)', fontWeight: 500, color: c[0], background: c[1], border: '1px solid var(--dp-line)', borderRadius: 'var(--dp-radius-pill)', padding: '1px 8px', whiteSpace: 'nowrap', lineHeight: 1.5 }}>{children}</span>;
 }

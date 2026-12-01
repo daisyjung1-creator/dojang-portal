@@ -367,8 +367,25 @@ async function autoBill(_s: any, mode: string, today: string, dry = false): Prom
     used[l.student_id] = (used[l.student_id] || 0) - Number(l.amount || 0);
   });
   const stu = st.map((x: any) => (used[x.id] ? { ...x, _subsidyUsed: used[x.id] } : x));
-  // First automatic charge at least a week after the card was saved (the first cycle was paid online).
-  const firstAuto: Record<string, string> = Object.fromEntries(cards.map((c: any) => [c.id, addDaysISO(new Date(c.card_saved_at || Date.now()).toLocaleDateString('en-CA', { timeZone: 'America/Edmonton' }), 7)]));
+  // New families (first cycle paid online while saving the card): first automatic
+  // charge at least a week after the card was saved. Existing families who just
+  // moved their card over (they have payments from before the card was saved)
+  // are charged from their very next billing date.
+  const savedDay = (c: any) => new Date(c.card_saved_at || Date.now()).toLocaleDateString('en-CA', { timeZone: 'America/Edmonton' });
+  const firstPay: Record<string, string> = {};
+  await Promise.all(
+    cards.map(async (c: any) => {
+      const { data } = await admin.from('invoice_payments').select('payment_date').eq('customer_id', c.id).order('payment_date').limit(1);
+      if (data?.[0]?.payment_date) firstPay[c.id] = data[0].payment_date;
+    })
+  );
+  const firstAuto: Record<string, string> = Object.fromEntries(
+    cards.map((c: any) => {
+      const day = savedDay(c);
+      const existing = firstPay[c.id] && firstPay[c.id] < addDaysISO(day, -1);
+      return [c.id, existing ? '0000-01-01' : addDaysISO(day, 7)];
+    })
+  );
   const props = proposeInvoices({ students: stu, customers: cards, invoicedCycles: invoiced, today, settings })
     .filter((p: any) => p.customer && p.due_date >= addDaysISO(today, -3) && p.due_date <= today && p.due_date >= firstAuto[p.customer.id]);
   if (dry) return props;
