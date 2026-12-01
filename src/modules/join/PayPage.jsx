@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { supabase } from '../../supabaseClient';
 import { SCHOOL } from '../../lib/agreement';
 import { Page, In, C, box, btn } from './JoinPage';
+import { PARENT_PORTAL_URL } from '../../lib/parentPortal';
 
 // Public "Pay now" page for one invoice: /pay/<pay_token>
 // Card fields are Worldline Custom Checkout iframes (TD Online Mart), so the
@@ -178,7 +179,7 @@ export default function PayPage({ token }) {
                 {done.auto?.error ? ' (Automatic tuition could not be set up — the Dojang has been notified and will contact you.)' : ''}
                 {done.test ? ' (Test mode: approved by the TD test account; nothing was recorded on the invoice.)' : done.recorded ? ` Your receipt${done.receipt ? ` #${done.receipt}` : ''} has been emailed to you.` : ' The Dojang will send your receipt shortly.'}
               </p>
-              <a href="/parent" style={{ display: 'inline-block', marginTop: 12, fontSize: 16, fontWeight: 600, color: C.ink }}>Back to the parent portal</a>
+              <a href={PARENT_PORTAL_URL} style={{ display: 'inline-block', marginTop: 12, fontSize: 16, fontWeight: 600, color: C.ink }}>Back to the parent portal</a>
             </div>
           ) : !inv.enabled ? (
             <div style={box}>Online card payment isn't available right now. Please contact the Dojang at {SCHOOL.email}.</div>

@@ -17,6 +17,7 @@ import { formatDate, money, calcTotals, round2 } from '../../lib/invoiceUtils';
 import { tuitionLines, isBillable, onHold as onHoldOn } from '../../lib/tuitionBilling';
 import { studentSummary } from '../../lib/attendanceStats';
 import { PATCHES } from '../../lib/testAwards';
+import { PARENT_ORIGIN } from '../../lib/parentPortal';
 
 // Everything about one student on one screen: details, family, health,
 // classes, belt progress, attendance, billing and (for black belts) the
@@ -567,7 +568,7 @@ function ParentInvite({ customerId }) {
   async function invite() {
     setBusy(true);
     setMsg('');
-    const { data, error } = await supabase.functions.invoke('parent-portal', { body: { action: 'invite', customer_id: customerId, origin: window.location.origin } });
+    const { data, error } = await supabase.functions.invoke('parent-portal', { body: { action: 'invite', customer_id: customerId, origin: PARENT_ORIGIN } });
     setBusy(false);
     let err = error?.message;
     if (error) {

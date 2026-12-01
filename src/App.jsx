@@ -32,6 +32,7 @@ import CardPage from './modules/join/CardPage';
 import ParentApp from './modules/parent/ParentApp';
 import EventsPage from './modules/events/EventsPage';
 import StaffClockPage from './modules/staffclock/StaffClockPage';
+import { isParentHost } from './lib/parentPortal';
 
 const TABS = ['home', 'today', 'tapes', 'students', 'events', 'leads', 'tryouts', 'register', 'attendance', 'testing', 'billing', 'subsidy', 'email', 'invoices', 'payments', 'customers', 'reports', 'payroll', 'inventory', 'invoice-settings', 'staff-logins', 'clock', 'hp'];
 const tabFromHash = () => {
@@ -52,7 +53,7 @@ export default function App() {
   }, []);
   useEffect(() => {
     const p = window.location.pathname;
-    if (p === '/join' || p === '/trial' || p.startsWith('/clock') || p.startsWith('/pay/') || p.startsWith('/card/') || p.startsWith('/parent')) return;
+    if (isParentHost() || p === '/join' || p === '/trial' || p.startsWith('/clock') || p.startsWith('/pay/') || p.startsWith('/card/') || p.startsWith('/parent')) return;
     const want = activeTab ? `#${activeTab}` : '';
     if (activeTab && window.location.hash.startsWith(`${want}/`)) return; // keep a sub-page (e.g. a student)
     if (window.location.hash !== want) window.history.replaceState(null, '', `${p}${window.location.search}${want}`);
@@ -64,8 +65,9 @@ export default function App() {
   if (publicPath === '/trial') return <TrialPage />;
   if (publicPath.startsWith('/pay/')) return <PayPage token={publicPath.slice(5)} />;
   if (publicPath.startsWith('/card/')) return <CardPage token={publicPath.slice(6)} />;
-  // Parent portal: /parent, and any parent login that lands on the main address.
-  if (publicPath === '/parent' || role === 'parent') return <ParentApp />;
+  // Parent portal: its own address (teamhankook.canadataekwondo.org — every page
+  // there is the parent portal), /parent, and any parent login on the main address.
+  if (isParentHost() || publicPath === '/parent' || role === 'parent') return <ParentApp />;
 
   if (loading) {
     return <div style={{ padding: 40, color: '#5B5F56' }}>Loading...</div>;

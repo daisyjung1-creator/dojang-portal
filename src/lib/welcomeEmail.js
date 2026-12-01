@@ -1,6 +1,7 @@
 // Fills the welcome-email template (Invoice Settings → Welcome email) for one student.
 import { splitClasses } from './classes';
 import { billingAnchor, getBillingDay, nextDueDate, todayISO } from './billingDates';
+import { PARENT_PORTAL_URL } from './parentPortal';
 
 const longDate = (iso) => (iso ? new Date(iso + 'T00:00:00').toLocaleDateString('en-CA', { month: 'long', day: 'numeric', year: 'numeric' }) : '');
 const money = (n) => '$' + (Number(n) || 0).toFixed(2);
@@ -84,7 +85,7 @@ export function fillWelcomeTemplate(tpl, student, settings = {}) {
 // Where parents sign in to the parent portal.
 export function portalUrl(settings = {}) {
   if (settings.portal_url) return settings.portal_url;
-  return (typeof window !== 'undefined' ? window.location.origin : '') + '/parent';
+  return PARENT_PORTAL_URL;
 }
 
 // Older saved templates don't mention the parent portal: add a short paragraph

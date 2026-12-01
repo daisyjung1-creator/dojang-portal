@@ -17,6 +17,7 @@ import { money } from '../../lib/invoiceUtils';
 import { holidaysBetween } from '../../lib/holidays';
 import { FormQuestions, SignaturePad, checkAnswers, sharedSummary, sharedDuplicates } from '../../components/EventFormFields';
 import ClassChip from '../../components/ClassChip';
+import { PARENT_ORIGIN, ADMIN_ORIGIN, isParentHost } from '../../lib/parentPortal';
 
 // Parent portal (/parent). Parents sign in with the email the dojang has on
 // file (invited by the dojang, password set from the emailed link). Everything
@@ -75,7 +76,7 @@ const input = { width: '100%', boxSizing: 'border-box', minHeight: 44, padding: 
 const label = { display: 'block', fontSize: 16, fontWeight: 600, color: C.ink, margin: '14px 0 6px' };
 
 async function callFn(body, token) {
-  const { data, error } = await supabase.functions.invoke('parent-portal', { body: { origin: window.location.origin, ...body }, ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}) });
+  const { data, error } = await supabase.functions.invoke('parent-portal', { body: { origin: PARENT_ORIGIN, ...body }, ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}) });
   if (error) {
     let msg = error.message;
     try {
@@ -104,7 +105,7 @@ export default function ParentApp() {
     (async () => {
       touch();
       const { data, error } = await supabase.auth.verifyOtp({ token_hash: token, type: q.get('type') || 'recovery' });
-      window.history.replaceState(null, '', '/parent');
+      window.history.replaceState(null, '', isParentHost() ? '/' : '/parent');
       if (error || !data?.session) setLinkError('This link has expired or was already used. Enter your email below and click "Forgot password?" to get a new one.');
       else {
         setLinkLogin({ token: data.session.access_token, email: data.user?.email || data.session.user?.email || '' });
@@ -129,7 +130,7 @@ export default function ParentApp() {
       <Shell>
         <div style={card}>
           <p style={{ marginTop: 0 }}>This page is for parents. You're signed in with a dojang account.</p>
-          <a href="/" style={primary}>Go to the dojang portal</a>
+          <a href={ADMIN_ORIGIN} style={primary}>Go to the dojang portal</a>
         </div>
       </Shell>
     );

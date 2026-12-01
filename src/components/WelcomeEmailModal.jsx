@@ -5,6 +5,7 @@ import Modal from './Modal';
 import Field from './Field';
 import { fillFamilyWelcome, withPortalLink } from '../lib/welcomeEmail';
 import { notice } from '../lib/dialogs';
+import { PARENT_ORIGIN } from '../lib/parentPortal';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const splitEmails = (v) => String(v || '').split(/[,;\s]+/).map((e) => e.trim()).filter(Boolean);
@@ -54,7 +55,7 @@ export default function WelcomeEmailModal({ student, students: many, onClose, on
     const at = new Date().toISOString();
     await supabase.from('students').update({ welcome_sent_at: at }).in('id', students.map((x) => x.id));
     if (state.invite && student.customer_id) {
-      const { data, error: invErr } = await supabase.functions.invoke('parent-portal', { body: { action: 'invite', customer_id: student.customer_id, origin: window.location.origin } });
+      const { data, error: invErr } = await supabase.functions.invoke('parent-portal', { body: { action: 'invite', customer_id: student.customer_id, origin: PARENT_ORIGIN } });
       const skipped = data?.skipped || [];
       if (invErr || data?.error || (!data?.sent?.length && skipped.length)) {
         const why = invErr?.message || data?.error || skipped.map((x) => `${x.email}: ${x.reason}`).join('; ');

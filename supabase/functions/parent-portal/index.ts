@@ -42,10 +42,14 @@ const splitEmails = (v: unknown) =>
 
 // Only our own sites may be used in the link (the main site, its Netlify
 // previews / branch sites, or a local test copy).
+// The parent portal's own address: every page there is the parent portal.
+const PARENT_HOST = 'teamhankook.canadataekwondo.org';
+const portalPage = (origin: string) => (origin === `https://${PARENT_HOST}` ? origin : `${origin}/parent`);
+
 function safeOrigin(o: unknown) {
   try {
     const u = new URL(String(o || ''));
-    const ok = (u.protocol === 'https:' && /(^|--)dojang-portal\.netlify\.app$/.test(u.hostname)) || (u.protocol === 'http:' && u.hostname === 'localhost');
+    const ok = (u.protocol === 'https:' && (/(^|--)dojang-portal\.netlify\.app$/.test(u.hostname) || u.hostname === PARENT_HOST)) || (u.protocol === 'http:' && u.hostname === 'localhost');
     return ok ? u.origin : DEFAULT_ORIGIN;
   } catch {
     return DEFAULT_ORIGIN;
@@ -73,7 +77,7 @@ async function linkFor(email: string, origin: string) {
   if (error) throw error;
   const hashed = data.properties?.hashed_token;
   if (!hashed) throw new Error('No link token returned');
-  return `${origin}/parent?token_hash=${encodeURIComponent(hashed)}&type=recovery`;
+  return `${portalPage(origin)}${portalPage(origin) === origin ? '/' : ''}?token_hash=${encodeURIComponent(hashed)}&type=recovery`;
 }
 
 const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -121,7 +125,7 @@ Click below to set your password:
 
 ${link}
 
-After that, sign in any time at ${origin}/parent with this email address (${email}).
+After that, sign in any time at ${portalPage(origin)} with this email address (${email}).
 
 In the parent portal you can:
 - see each child's classes, belt progress and attendance
@@ -143,7 +147,7 @@ Click below to set a new password for your parent portal:
 
 ${link}
 
-Then sign in at ${origin}/parent with this email address. If you didn't ask for this, you can ignore this email.
+Then sign in at ${portalPage(origin)} with this email address. If you didn't ask for this, you can ignore this email.
 
 Best regards,
 Master Daisy`;
