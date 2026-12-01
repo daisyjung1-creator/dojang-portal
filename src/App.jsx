@@ -9,6 +9,7 @@ import LeadsTrialsPage from './modules/leads/LeadsTrialsPage';
 import RegisterPage from './modules/register/RegisterPage';
 import AttendancePage from './modules/attendance/AttendancePage';
 import BillingPage from './modules/billing/BillingPage';
+import SubsidyPage from './modules/billing/SubsidyPage';
 import InvoicesPage from './modules/invoices/InvoicesPage';
 import PaymentsPage from './modules/invoices/PaymentsPage';
 import CustomersPage from './modules/invoices/CustomersPage';
@@ -32,7 +33,7 @@ import ParentApp from './modules/parent/ParentApp';
 import EventsPage from './modules/events/EventsPage';
 import StaffClockPage from './modules/staffclock/StaffClockPage';
 
-const TABS = ['home', 'today', 'tapes', 'students', 'events', 'leads', 'tryouts', 'register', 'attendance', 'testing', 'billing', 'email', 'invoices', 'payments', 'customers', 'reports', 'payroll', 'inventory', 'invoice-settings', 'staff-logins', 'clock', 'hp'];
+const TABS = ['home', 'today', 'tapes', 'students', 'events', 'leads', 'tryouts', 'register', 'attendance', 'testing', 'billing', 'subsidy', 'email', 'invoices', 'payments', 'customers', 'reports', 'payroll', 'inventory', 'invoice-settings', 'staff-logins', 'clock', 'hp'];
 const tabFromHash = () => {
   // #students/<id> = a student's page inside the Students tab.
   const t = decodeURIComponent(window.location.hash.slice(1)).split('/')[0];
@@ -81,7 +82,7 @@ export default function App() {
 
   // A staff account landing on an admin-only tab (e.g. via a stale link) gets
   // bounced to a page it actually has access to.
-  const adminOnlyTabs = ['home', 'students', 'events', 'email', 'leads', 'register', 'testing', 'hp', 'billing', 'invoices', 'payments', 'customers', 'reports', 'payroll', 'inventory', 'invoice-settings', 'staff-logins'];
+  const adminOnlyTabs = ['home', 'students', 'events', 'email', 'leads', 'register', 'testing', 'hp', 'billing', 'subsidy', 'invoices', 'payments', 'customers', 'reports', 'payroll', 'inventory', 'invoice-settings', 'staff-logins'];
   const startTab = activeTab || (isAdmin ? 'home' : 'today');
   const effectiveTab = !isAdmin && adminOnlyTabs.includes(startTab) ? 'today' : isAdmin && startTab === 'today' ? 'home' : isAdmin && startTab === 'tapes' ? 'testing' : startTab;
 
@@ -104,6 +105,7 @@ export default function App() {
         {(isAdmin || role === 'staff') && effectiveTab === 'clock' && <StaffClockPage />}
         {isAdmin && effectiveTab === 'payroll' && <PayrollPage />}
         {isAdmin && effectiveTab === 'billing' && <BillingPage />}
+        {isAdmin && effectiveTab === 'subsidy' && <SubsidyPage />}
         {isAdmin && effectiveTab === 'email' && <EmailPage />}
         {isAdmin && effectiveTab === 'invoices' && <InvoicesPage />}
         {isAdmin && effectiveTab === 'payments' && <PaymentsPage />}

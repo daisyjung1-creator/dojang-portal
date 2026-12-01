@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import BrandMark from './BrandMark';
-import { Users, ClipboardCheck, Wallet, FileText, Receipt, PhoneCall, CalendarPlus, UserPlus, LogOut, Contact, Clock, BarChart3, Settings, Package, Mail, Award, Banknote, LayoutDashboard, Target, Menu, X, KeyRound, Sun, Ticket } from 'lucide-react';
+import { Users, ClipboardCheck, Wallet, FileText, Receipt, PhoneCall, CalendarPlus, UserPlus, LogOut, Contact, Clock, BarChart3, Settings, Package, Mail, Award, Banknote, LayoutDashboard, Target, Menu, X, KeyRound, Sun, Ticket, HandCoins } from 'lucide-react';
 import { styles } from '../lib/uiStyles';
 import { useAuth } from '../auth/AuthContext';
 import { useBadges } from '../lib/badges';
@@ -23,6 +23,7 @@ export const ALL_TABS = [
   { id: 'events', label: 'Events', icon: Ticket, adminOnly: true, group: 'Classes' },
   { id: 'hp', label: 'HP Plans', icon: Target, adminOnly: true, group: 'Classes' },
   { id: 'billing', label: 'Billing', icon: Wallet, adminOnly: true, group: 'Money' },
+  { id: 'subsidy', label: 'Subsidy', icon: HandCoins, adminOnly: true, group: 'Money' },
   { id: 'invoices', label: 'Invoices', icon: FileText, adminOnly: true, group: 'Money' },
   { id: 'payments', label: 'Payments', icon: Receipt, adminOnly: true, group: 'Money' },
   { id: 'customers', label: 'Customers', icon: Contact, adminOnly: true, group: 'Money' },
