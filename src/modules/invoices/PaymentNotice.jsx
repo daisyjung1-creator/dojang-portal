@@ -5,6 +5,7 @@ import { addDaysISO } from '../../lib/billingDates';
 import { isManual } from '../../lib/tuitionBilling';
 import { money, formatDate } from '../../lib/invoiceUtils';
 import { queueEmail } from './api';
+import MessageBox from '../../components/MessageBox';
 
 export const shortDate = (ts) => (ts ? new Date(ts).toLocaleDateString('en-CA', { month: 'short', day: 'numeric', timeZone: 'America/Edmonton' }) : '');
 
@@ -68,7 +69,7 @@ export default function PaymentNoticeModal({ inv, cust, sentAt, today, onClose, 
       <label style={{ fontSize: 12, color: 'var(--dp-ink-soft)' }}>Subject</label>
       <input className="dp-input" style={{ width: '100%', marginBottom: 10 }} value={form.subject} onChange={(e) => setForm({ ...form, subject: e.target.value })} />
       <label style={{ fontSize: 12, color: 'var(--dp-ink-soft)' }}>Message</label>
-      <textarea className="dp-input" style={{ width: '100%', minHeight: 320, fontFamily: 'inherit', fontSize: 13.5, lineHeight: 1.5 }} value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} />
+      <MessageBox style={{ minHeight: 320 }} value={form.message} onChange={(v) => setForm({ ...form, message: v })} />
       <p style={{ fontSize: 12, color: 'var(--dp-ink-faint)', margin: '8px 0 0' }}>The invoice PDF is attached and a "Pay now by credit card" button is added under the message.</p>
       {msg && <p style={{ fontSize: 12.5, color: 'var(--dp-danger)' }}>{msg}</p>}
     </Modal>

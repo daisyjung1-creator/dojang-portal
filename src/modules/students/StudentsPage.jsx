@@ -28,6 +28,7 @@ import Modal from '../../components/Modal';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import { useAuth } from '../../auth/AuthContext';
 import { matchesSearch as matchesText } from '../../lib/searchMatch';
+import MessageBox from '../../components/MessageBox';
 
 const FIELD_DEFS = [
   { key: 'name', label: 'Name', required: true, aliases: ['name', 'student name'] },
@@ -982,7 +983,7 @@ export default function StudentsPage() {
           <Field label="To (comma-separated)"><input className="dp-input" style={{ width: '100%' }} value={reminder.to} onChange={(e) => setReminder({ ...reminder, to: e.target.value })} /></Field>
           <Field label="Subject"><input className="dp-input" style={{ width: '100%' }} value={reminder.subject} onChange={(e) => setReminder({ ...reminder, subject: e.target.value })} /></Field>
           <Field label="Message (you can edit it for this family)">
-            <textarea className="dp-input" rows={12} style={{ width: '100%', resize: 'vertical', fontSize: 13, lineHeight: 1.5 }} value={reminder.message} onChange={(e) => setReminder({ ...reminder, message: e.target.value })} />
+            <MessageBox rows={12} value={reminder.message} onChange={(v) => setReminder({ ...reminder, message: v })} />
           </Field>
           {reminder.error && <p style={{ color: 'var(--dp-danger)', fontSize: 13, margin: 0 }}>{reminder.error}</p>}
         </Modal>

@@ -3,6 +3,7 @@ import { Mail, MessageSquare, Copy, Send } from 'lucide-react';
 import { supabase } from '../../supabaseClient';
 import Modal from '../../components/Modal';
 import { confirmSend } from '../../components/ConfirmSend';
+import MessageBox from '../../components/MessageBox';
 
 // Reply to a new inquiry by email or text: offer a trial class that fits the
 // child's age and, if wanted, explain how the KidSport grant works.
@@ -268,7 +269,11 @@ export default function LeadMessageModal({ lead, onClose, onDone }) {
           To: <b>{lead.phone || 'no phone number'}</b> · “Open in Messages” opens your phone or computer’s messaging app with this text filled in.
         </p>
       )}
-      <textarea className="dp-input" style={{ width: '100%', minHeight: kind === 'email' ? 280 : 170, fontSize: 13.5, lineHeight: 1.5 }} value={body} onChange={(e) => setBody(e.target.value)} />
+      {kind === 'email' ? (
+        <MessageBox style={{ minHeight: 280 }} value={body} onChange={setBody} />
+      ) : (
+        <textarea className="dp-input" style={{ width: '100%', minHeight: 170, fontSize: 13.5, lineHeight: 1.5 }} value={body} onChange={(e) => setBody(e.target.value)} />
+      )}
       {lead.contacted_at && (
         <p style={{ fontSize: 12, color: 'var(--dp-ink-faint)', margin: '6px 0 0' }}>
           Last contacted {new Date(lead.contacted_at).toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })} by {lead.contacted_by || '—'}.

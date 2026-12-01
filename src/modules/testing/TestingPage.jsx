@@ -16,6 +16,7 @@ import AwardsView from './AwardsView';
 import ProgressOverview from './ProgressOverview';
 import { openReports, openBracket } from './testReports';
 import { MIN_CLASSES, TEST_FEE_ITEMS, feeItemFor, nextBelt, beltMeta, beltIndex, countStart, classesSince, matchFees, NOTICE_SUBJECT, NOTICE_MESSAGE } from '../../lib/beltTesting';
+import MessageBox from '../../components/MessageBox';
 
 const RESULTS = [
   { value: 'pending', label: 'Pending', color: '#5B5F56' },
@@ -858,7 +859,7 @@ function NoticeModal({ rows, test, cById, itemByName, gstRate, onClose, onSent }
       </label>
       <Field label="Subject"><input className="dp-input" style={{ width: '100%' }} value={subject} onChange={(e) => setSubject(e.target.value)} /></Field>
       <Field label="Message">
-        <textarea className="dp-input" rows={11} style={{ width: '100%', resize: 'vertical', fontFamily: 'inherit' }} value={message} onChange={(e) => setMessage(e.target.value)} />
+        <MessageBox rows={11} value={message} onChange={setMessage} />
       </Field>
       <p style={{ fontSize: 12, color: '#8A8D84', margin: '-6px 0 10px' }}>{'{guardian} {students} {date} {fee}'} are filled in for each family.</p>
       {ready[0] && (

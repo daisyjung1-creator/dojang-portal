@@ -413,7 +413,21 @@ function linkButton(url: string) {
   const label = LINK_BUTTONS.find(([re]) => re.test(url))?.[1];
   return label ? button(url, label).replace('margin:6px auto 18px', 'margin:6px auto 26px') : '';
 }
-const linkify = (t: string) => esc(t).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" style="color:#1b1b1b;text-decoration:underline">$1</a>');
+// Text effects typed in the portal (toolbar buttons): **bold**, ==highlight==,
+// __underline__, !!red!!. Same rules as src/lib/emailFormat.js (the preview).
+const FORMATS: [RegExp, string][] = [
+  [/\*\*(.+?)\*\*/g, '<b>$1</b>'],
+  [/==(.+?)==/g, '<span style="background:#FFF0A6;padding:0 2px">$1</span>'],
+  [/__(.+?)__/g, '<u>$1</u>'],
+  [/!!(.+?)!!/g, '<span style="color:#B3261E">$1</span>'],
+];
+const formatText = (t: string) => FORMATS.reduce((out, [re, html]) => out.replace(re, html), t);
+// Escaped text with links made clickable; effects apply outside the links.
+const linkify = (t: string) =>
+  esc(t)
+    .split(/(https?:\/\/[^\s<]+)/g)
+    .map((part, i) => (i % 2 ? `<a href="${part}" style="color:#1b1b1b;text-decoration:underline">${part}</a>` : formatText(part)))
+    .join('');
 
 // Plain text → paragraphs (blank line = new paragraph), links on their own line → buttons.
 export function textBlocks(message: string) {

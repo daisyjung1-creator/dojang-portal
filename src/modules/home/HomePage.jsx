@@ -24,6 +24,7 @@ import AbsenceNoticesCard from './AbsenceNoticesCard';
 import Modal from '../../components/Modal';
 import { guaranteeShortfalls } from '../../lib/guarantee';
 import ClassChip from '../../components/ClassChip';
+import MessageBox from '../../components/MessageBox';
 
 // Home: what matters today at a glance — today's classes, who is billed
 // today, overdue invoices, a calendar with notes, and anything coming up
@@ -769,7 +770,7 @@ function DeclinedModal({ cards, today, onClose, onChanged }) {
         <label style={{ fontSize: 12, color: 'var(--dp-ink-soft)' }}>Subject</label>
         <input className="dp-input" style={{ width: '100%', marginBottom: 10 }} value={edit.subject} onChange={(e) => setEdit({ ...edit, subject: e.target.value })} />
         <label style={{ fontSize: 12, color: 'var(--dp-ink-soft)' }}>Message</label>
-        <textarea className="dp-input" style={{ width: '100%', minHeight: 300, fontFamily: 'inherit', fontSize: 13.5, lineHeight: 1.5 }} value={edit.message} onChange={(e) => setEdit({ ...edit, message: e.target.value })} />
+        <MessageBox style={{ minHeight: 300 }} value={edit.message} onChange={(v) => setEdit({ ...edit, message: v })} />
         <p style={{ fontSize: 12, color: 'var(--dp-ink-faint)', margin: '8px 0 0' }}>The invoice PDF is attached and a "Pay now by credit card" button is added under the message.</p>
         {msg && <p style={{ fontSize: 12.5, color: 'var(--dp-danger)' }}>{msg}</p>}
       </Modal>
@@ -867,7 +868,7 @@ function ExpiringModal({ cards, onClose, onChanged }) {
         <label style={{ fontSize: 12, color: 'var(--dp-ink-soft)' }}>Subject</label>
         <input className="dp-input" value={edit.subject} onChange={(e) => setEdit({ ...edit, subject: e.target.value })} style={{ marginBottom: 8 }} />
         <label style={{ fontSize: 12, color: 'var(--dp-ink-soft)' }}>Message</label>
-        <textarea className="dp-input" rows={13} value={edit.message} onChange={(e) => setEdit({ ...edit, message: e.target.value })} />
+        <MessageBox rows={13} value={edit.message} onChange={(v) => setEdit({ ...edit, message: v })} />
         {msg && <p style={{ color: 'var(--dp-danger)', fontSize: 13 }}>{msg}</p>}
       </Modal>
     );

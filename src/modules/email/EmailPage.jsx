@@ -8,6 +8,7 @@ import { splitClasses, allClassNames } from '../../lib/classes';
 import EmailLog from './EmailLog';
 import MessagePreview from './MessagePreview';
 import { matchScore } from '../../components/SearchSelect';
+import MessageBox from '../../components/MessageBox';
 
 // Group email: write one message and send it to every family, or only to
 // families with a student in chosen classes (e.g. Comp Team). Each family gets
@@ -334,7 +335,7 @@ export default function EmailPage() {
             <input className="dp-input" style={{ width: '100%' }} value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="e.g. Comp Team practice change this Saturday" />
           </Field>
           <Field label="Message" required>
-            <textarea className="dp-input" rows={14} style={{ width: '100%', resize: 'vertical', fontSize: 13.5, lineHeight: 1.5 }} value={message} onChange={(e) => setMessage(e.target.value)} />
+            <MessageBox rows={14} value={message} onChange={setMessage} />
           </Field>
           <div style={{ margin: '-4px 0 12px' }} data-testid="attachments">
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -356,7 +357,7 @@ export default function EmailPage() {
             )}
           </div>
           <p style={{ fontSize: 12, color: 'var(--dp-ink-faint)', margin: '-4px 0 14px' }}>
-            {'{guardian}'} = parent's name · {'{student}'} = their child's first name (siblings: "Adam & Lily"). Links become clickable. One copy also goes to the dojang's own email so you can find it later.
+            {'{guardian}'} = parent's name · {'{student}'} = their child's first name (siblings: "Adam & Lily"). Links become clickable; B / H / U / A add bold, highlight, underline and red. One copy also goes to the dojang's own email so you can find it later.
           </p>
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
             <button className="dp-btn" onClick={sendTest} disabled={testing || sending} title={ownEmail ? `Send one copy to ${ownEmail} first` : 'Set the dojang email in Invoice Settings'}>

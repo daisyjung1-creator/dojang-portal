@@ -3,6 +3,7 @@ import { CreditCard } from 'lucide-react';
 import { supabase } from '../../supabaseClient';
 import Modal from '../../components/Modal';
 import { queueEmail } from './api';
+import MessageBox from '../../components/MessageBox';
 
 // "Save your card" link for families moving from TD Recurring Billing to a
 // saved card: /card/<card_link_token>. Nothing is charged on that page.
@@ -100,7 +101,7 @@ export function CardLinkButton({ customer, onSent, style }) {
           <label style={{ fontSize: 12, color: 'var(--dp-ink-soft)' }}>Subject</label>
           <input className="dp-input" style={{ width: '100%', marginBottom: 10 }} value={mail.subject} onChange={(e) => setMail({ ...mail, subject: e.target.value })} />
           <label style={{ fontSize: 12, color: 'var(--dp-ink-soft)' }}>Message to {customer.email || '(no email)'}</label>
-          <textarea className="dp-input" style={{ width: '100%', minHeight: 280, fontFamily: 'inherit', fontSize: 13.5, lineHeight: 1.5 }} value={mail.message} onChange={(e) => setMail({ ...mail, message: e.target.value })} />
+          <MessageBox style={{ minHeight: 280 }} value={mail.message} onChange={(v) => setMail({ ...mail, message: v })} />
           {msg && <p style={{ fontSize: 12.5, color: msg.startsWith('Link') ? 'var(--dp-success)' : 'var(--dp-danger)', margin: '6px 0 0' }}>{msg}</p>}
         </Modal>
       )}
