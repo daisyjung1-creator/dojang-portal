@@ -16,6 +16,8 @@ import { calcTotals } from '../../lib/invoiceUtils';
 import { CardLinkButton } from './CardLink';
 import CardWallet from '../../components/CardWallet';
 import { StatusPill } from './InvoicesPage';
+import { loadPortalStatus, portalState, shortDate } from '../../lib/portalStatus';
+import { PARENT_ORIGIN } from '../../lib/parentPortal';
 
 const IMPORT_FIELDS = [
   { key: 'name', label: 'Customer Name', required: true, aliases: ['customer name', 'name', 'company', 'customer'] },
@@ -44,6 +46,9 @@ export default function CustomersPage() {
   const [showInactive, setShowInactive] = useState(false);
   const [payFilter, setPayFilter] = useState(''); // '', 'manual', 'card', 'nocard'
   const [onlyOwing, setOnlyOwing] = useState(false);
+  const [portal, setPortal] = useState({}); // customer_id → parent portal status
+  const [portalFilter, setPortalFilter] = useState(''); // '', 'invited', 'joined', 'none'
+  const [inviting, setInviting] = useState(null);
   const [modal, setModal] = useState(null); // {form, id, studentIds}
   const [statementFor, setStatementFor] = useState(null);
   const [yearFor, setYearFor] = useState(null);
@@ -75,6 +80,7 @@ export default function CustomersPage() {
       else if (cur.date === p.payment_date) cur.amount += Number(p.amount);
     });
     setLastPaid(lp);
+    loadPortalStatus().then(setPortal);
     setSettings(st || {});
     setCredits(Object.fromEntries((cr || []).map((r) => [r.customer_id, Number(r.credit)])));
     setCustomers(c);
@@ -124,11 +130,26 @@ export default function CustomersPage() {
       if (!showInactive && c.active === false) return false;
       if (onlyOwing && !(Number(balances[c.id]?.balance) > 0)) return false;
       if (payFilter && payKind(c).key !== payFilter && !(payFilter === 'card' && payKind(c).key === 'declined')) return false;
+      if (portalFilter && portalState(portal[c.id], c.portal_invited_at) !== portalFilter) return false;
       if (!k) return true;
       const kids = (studentsByCustomer[c.id] || []).map((s) => s.name).join(' ');
       return [c.name, c.contact_name, c.email, c.phone, kids].some((v) => (v || '').toLowerCase().includes(k));
     });
-  }, [customers, search, showInactive, onlyOwing, payFilter, balances, studentsByCustomer]);
+  }, [customers, search, showInactive, onlyOwing, payFilter, portalFilter, portal, balances, studentsByCustomer]);
+  const portalCounts = useMemo(() => {
+    const n = { joined: 0, invited: 0, none: 0 };
+    customers.forEach((c) => c.active !== false && (n[portalState(portal[c.id], c.portal_invited_at)] += 1));
+    return n;
+  }, [customers, portal]);
+  // Send (or resend) the parent portal invite from the list.
+  async function sendInvite(c) {
+    setInviting(c.id);
+    const { data, error } = await supabase.functions.invoke('parent-portal', { body: { action: 'invite', customer_id: c.id, origin: PARENT_ORIGIN } });
+    setInviting(null);
+    setFlash(error ? `Invite to ${c.name} failed.` : data?.sent?.length ? `Invite emailed to ${data.sent.join(', ')}.` : `Not sent: ${(data?.skipped || []).map((x) => `${x.email} — ${x.reason}`).join('; ') || 'no email'}.`);
+    setTimeout(() => setFlash(''), 6000);
+    loadPortalStatus().then(setPortal);
+  }
   const payCounts = useMemo(() => {
     const n = { manual: 0, card: 0, nocard: 0 };
     customers.forEach((c) => {
@@ -306,6 +327,12 @@ export default function CustomersPage() {
           <option value="nocard">Card — not saved yet ({payCounts.nocard})</option>
           <option value="manual">Manual ({payCounts.manual})</option>
         </select>
+        <select className="dp-select" aria-label="Parent portal" value={portalFilter} onChange={(e) => setPortalFilter(e.target.value)}>
+          <option value="">Parent portal: all</option>
+          <option value="invited">Invited — not joined yet ({portalCounts.invited})</option>
+          <option value="joined">Joined ({portalCounts.joined})</option>
+          <option value="none">Not invited ({portalCounts.none})</option>
+        </select>
         <label style={{ fontSize: 13, display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={onlyOwing} onChange={(e) => setOnlyOwing(e.target.checked)} /> Owing only</label>
         <label style={{ fontSize: 13, display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} /> Show inactive</label>
       </div>
@@ -322,6 +349,7 @@ export default function CustomersPage() {
                 <th>Payment</th>
                 <th>Next billing</th>
                 <th>Last payment</th>
+                <th>Parent portal</th>
                 <th style={{ textAlign: 'right' }}>Balance</th>
                 <th></th>
               </tr>
@@ -351,6 +379,30 @@ export default function CustomersPage() {
                           <div style={{ fontSize: 'var(--dp-text-caption)', color: 'var(--dp-ink-soft)' }}>{money(lastPaid[c.id].amount)}</div>
                         </>
                       ) : <span style={{ color: 'var(--dp-ink-faint)' }}>—</span>}
+                    </td>
+                    <td style={{ whiteSpace: 'nowrap' }} onClick={(e) => e.stopPropagation()}>
+                      {(() => {
+                        const pst = portal[c.id];
+                        const st = portalState(pst, c.portal_invited_at);
+                        if (st === 'joined')
+                          return (
+                            <div title={(pst.logins || []).map((l) => `${l.email}: ${l.joined ? `last sign-in ${shortDate(l.last_sign_in_at)}` : 'not joined yet'}`).join('\n')}>
+                              <div style={{ color: 'var(--dp-success)', fontWeight: 600, fontSize: 13 }}>Joined ✓</div>
+                              <div style={{ fontSize: 'var(--dp-text-caption)', color: 'var(--dp-ink-soft)' }}>last sign-in {shortDate(pst.last)}</div>
+                            </div>
+                          );
+                        return (
+                          <div>
+                            <div style={{ color: st === 'invited' ? 'var(--dp-warning)' : 'var(--dp-ink-faint)', fontSize: 13, fontWeight: st === 'invited' ? 600 : 400 }}>{st === 'invited' ? 'Not joined yet' : 'Not invited'}</div>
+                            {st === 'invited' && c.portal_invited_at && <div style={{ fontSize: 'var(--dp-text-caption)', color: 'var(--dp-ink-soft)' }}>invited {shortDate(c.portal_invited_at)}</div>}
+                            {c.email && (
+                              <button className="dp-btn" style={{ padding: '1px 8px', fontSize: 12, marginTop: 3 }} disabled={inviting === c.id} onClick={() => sendInvite(c)}>
+                                {inviting === c.id ? 'Sending…' : st === 'invited' ? 'Resend invite' : 'Send invite'}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td style={{ textAlign: 'right', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
                       <div style={{ color: bal > 0 ? 'var(--dp-danger)' : 'var(--dp-ink-faint)', fontWeight: bal > 0 ? 600 : 400 }}>{money(bal)}</div>

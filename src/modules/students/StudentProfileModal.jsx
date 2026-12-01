@@ -18,6 +18,7 @@ import { tuitionLines, isBillable, onHold as onHoldOn } from '../../lib/tuitionB
 import { studentSummary } from '../../lib/attendanceStats';
 import { PATCHES } from '../../lib/testAwards';
 import { PARENT_ORIGIN } from '../../lib/parentPortal';
+import { loadPortalStatus, portalState, shortDate } from '../../lib/portalStatus';
 
 // Everything about one student on one screen: details, family, health,
 // classes, belt progress, attendance, billing and (for black belts) the
@@ -556,11 +557,11 @@ function ParentInvite({ customerId }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   async function load() {
-    const [{ data: c }, { data: p }] = await Promise.all([
+    const [{ data: c }, p] = await Promise.all([
       supabase.from('customers').select('email, portal_invited_at').eq('id', customerId).single(),
-      supabase.from('profiles').select('id').eq('role', 'parent').eq('customer_id', customerId),
+      loadPortalStatus(),
     ]);
-    setState({ email: c?.email || '', invited: c?.portal_invited_at, logins: (p || []).length });
+    setState({ email: c?.email || '', invited: c?.portal_invited_at, status: p[customerId] || null });
   }
   useEffect(() => {
     load();
@@ -589,13 +590,23 @@ function ParentInvite({ customerId }) {
   if (!state) return <span style={{ color: 'var(--dp-ink-faint)' }}>…</span>;
   return (
     <div>
-      <span style={{ color: state.logins ? 'var(--dp-success)' : 'var(--dp-ink-soft)' }}>
-        {state.logins ? `${state.logins} login${state.logins > 1 ? 's' : ''}` : 'Not invited'}
-        {state.invited ? ` · invited ${formatDate(String(state.invited).slice(0, 10))}` : ''}
-      </span>{' '}
-      <button className="dp-btn" style={{ padding: '1px 8px', fontSize: 12 }} disabled={busy || !state.email} title={state.email ? `Email ${state.email}` : 'Add an email to the family first'} onClick={invite}>
-        {busy ? 'Sending…' : state.invited ? 'Resend invite' : 'Send invite'}
-      </button>
+      {(() => {
+        const st = portalState(state.status, state.invited);
+        const notJoined = (state.status?.logins || []).filter((l) => !l.joined).map((l) => l.email);
+        return (
+          <>
+            <span style={{ color: st === 'joined' ? 'var(--dp-success)' : st === 'invited' ? 'var(--dp-warning)' : 'var(--dp-ink-soft)' }} title={(state.status?.logins || []).map((l) => `${l.email}: ${l.joined ? `last sign-in ${shortDate(l.last_sign_in_at)}` : 'not joined yet'}`).join('\n')}>
+              {st === 'joined' ? `Joined ✓ · last sign-in ${shortDate(state.status.last)}` : st === 'invited' ? `Invited${state.invited ? ` ${formatDate(String(state.invited).slice(0, 10))}` : ''} — not joined yet` : 'Not invited'}
+              {st === 'joined' && notJoined.length > 0 ? ` · ${notJoined.join(', ')} not joined` : ''}
+            </span>{' '}
+            {st !== 'joined' || notJoined.length ? (
+              <button className="dp-btn" style={{ padding: '1px 8px', fontSize: 12 }} disabled={busy || !state.email} title={state.email ? `Email ${state.email}` : 'Add an email to the family first'} onClick={invite}>
+                {busy ? 'Sending…' : st === 'none' ? 'Send invite' : 'Resend invite'}
+              </button>
+            ) : null}
+          </>
+        );
+      })()}
       <a className="dp-btn" style={{ padding: '1px 8px', fontSize: 12, marginLeft: 6, textDecoration: 'none' }} href={`/parent?preview=${customerId}`} target="_blank" rel="noopener" title="Open this family's parent portal as they see it (read only)">
         View as parent
       </a>
