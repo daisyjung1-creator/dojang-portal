@@ -8,7 +8,7 @@ import Field from '../../components/Field';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import { money, formatDate, localISO } from '../../lib/invoiceUtils';
 import { PrintPortal } from '../invoices/InvoicePreview';
-import { calcPayslip, ytdTotals, ratesFor, PAY_TYPES, PAYROLL_RATES, parseHours } from '../../lib/payroll';
+import { calcPayslip, ytdTotals, ratesFor, PAY_TYPES, PAYROLL_RATES, parseHours, hours2 } from '../../lib/payroll';
 import PayslipDocument from './PayslipDocument';
 import { loadPayHours, fmtHours } from '../../lib/clockPayHours';
 import { queueEmail } from '../invoices/api';
@@ -280,7 +280,7 @@ function RunPayroll({ employees, slips, onSaved, onError }) {
         }
         next[e.id] = {
           include: !!e.hourly_rate,
-          hours: clockMins(e) ? fmtHours(clockMins(e)) : '',
+          hours: clockMins(e) ? hours2(clockMins(e) / 60).toFixed(2) : '',
           rate: e.hourly_rate ?? '',
           overtime_hours: 0,
           overtime_rate: e.hourly_rate ? Math.round(e.hourly_rate * 150) / 100 : 0,
@@ -319,9 +319,9 @@ function RunPayroll({ employees, slips, onSaved, onError }) {
         period_end: to,
         pay_type: e.pay_type,
         payment_method: e.payment_method,
-        hours: Math.round(parseHours(r.hours) * 10000) / 10000,
+        hours: parseHours(r.hours),
         rate: Number(r.rate) || 0,
-        overtime_hours: Math.round(parseHours(r.overtime_hours) * 10000) / 10000,
+        overtime_hours: parseHours(r.overtime_hours),
         overtime_rate: Number(r.overtime_rate) || 0,
         notes: r.notes || null,
         ...c,
@@ -422,11 +422,11 @@ function RunPayroll({ employees, slips, onSaved, onError }) {
                         </div>
                       </td>
                       <td style={{ textAlign: 'right' }}><input className="dp-input" style={inp(78)} inputMode="decimal" placeholder="0 or h:mm" title="Hours as a number (36.52) or hours:minutes (36:31)" value={r?.hours ?? ''} onChange={(ev) => set(e.id, 'hours', ev.target.value)} />
-                        {String(r?.hours ?? '').includes(':') && <div style={{ fontSize: 12, color: 'var(--dp-ink-faint)' }}>= {parseHours(r.hours).toFixed(3)} h</div>}
+                        {String(r?.hours ?? '').includes(':') && <div style={{ fontSize: 12, color: 'var(--dp-ink-faint)' }}>= {parseHours(r.hours).toFixed(2)} h</div>}
                         {clockMins(e) != null && (
-                          Math.abs(parseHours(r?.hours) * 60 - clockMins(e)) < 0.5
-                            ? <div style={{ fontSize: 12, color: 'var(--dp-success)' }}>From Staff Clock</div>
-                            : <button className="dp-btn" style={{ fontSize: 12, padding: '2px 6px', marginTop: 3 }} title="Paid hours from Staff Clock → Pay Hours" onClick={() => set(e.id, 'hours', fmtHours(clockMins(e)))}>Staff Clock: {fmtHours(clockMins(e))}</button>
+                          parseHours(r?.hours) === hours2(clockMins(e) / 60)
+                            ? <div style={{ fontSize: 12, color: 'var(--dp-success)' }}>From Staff Clock ({fmtHours(clockMins(e))})</div>
+                            : <button className="dp-btn" style={{ fontSize: 12, padding: '2px 6px', marginTop: 3 }} title="Paid hours from Staff Clock → Pay Hours" onClick={() => set(e.id, 'hours', hours2(clockMins(e) / 60).toFixed(2))}>Staff Clock: {fmtHours(clockMins(e))} = {hours2(clockMins(e) / 60).toFixed(2)} h</button>
                         )}</td>
                       <td style={{ textAlign: 'right' }}><input className="dp-input" style={inp(62)} type="number" step="0.01" value={r?.rate ?? ''} onChange={(ev) => set(e.id, 'rate', ev.target.value)} /></td>
                       <td style={{ textAlign: 'right' }}>{c ? money(c.vacation_pay) : ''}</td>

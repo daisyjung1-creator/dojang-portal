@@ -30,12 +30,15 @@ export function ratesFor(payDate) {
 const r2 = (n) => Math.round(Number(((Number(n) || 0) * 100).toFixed(6))) / 100;
 
 // Hours typed as a number (36.52) or as hours:minutes (36:31 or 36:31.5).
+// Hours are always rounded to 2 decimals before pay is worked out
+// (24:56 → 24.93 h), the usual payroll practice.
+export const hours2 = (h) => Math.round(Number(((Number(h) || 0) * 100).toFixed(6))) / 100;
 export function parseHours(v) {
   const s = String(v ?? '').trim();
   if (!s) return 0;
   const m = s.match(/^(\d+):(\d+(?:\.\d+)?)$/);
-  if (m) return Number(m[1]) + Number(m[2]) / 60;
-  return Number(s) || 0;
+  if (m) return hours2(Number(m[1]) + Number(m[2]) / 60);
+  return hours2(Number(s) || 0);
 }
 
 function bracketTax(income, brackets) {
