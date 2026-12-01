@@ -295,24 +295,25 @@ export default function StudentsPage() {
     return m;
   }, [students]);
   // Status column: on hold / withdrawn; otherwise how the family pays —
-  // Manual (green) or Card pay (blue) — plus a purple chip for subsidy kids.
+  // Manual (green) or Card pay (blue); subsidy kids get the same label in purple.
   // Other notes (family discount, credit) go in "+n" with a tooltip.
   const StatusChips = ({ s }) => {
     const fam = families[s.customer_id];
     const state = s.status === 'withdrawn' ? <Badge c={GREY}>Withdrawn</Badge> : onHold(s, todayISO()) ? (
       <Badge c={AMBER} title={`${s.hold_reason || 'On hold'} — until ${s.hold_until}`}>On hold · {new Date(s.hold_until + 'T00:00:00').toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })}</Badge>
     ) : null;
+    // Subsidy kids (approved): same Manual / Card pay label, in purple; the grant is in the tooltip.
+    const subsidized = s.subsidy && s.subsidy_status !== 'pending';
+    const grant = subsidized ? ` · ${(s.subsidy_name || 'Subsidy').trim()}${s.subsidy_end_date ? ` until ${s.subsidy_end_date}` : ''}` : '';
     const pay = s.billing_exempt ? (
       <Badge c={GREY} title="Staff — no invoices">Staff</Badge>
     ) : fam?.payment_type === 'manual' ? (
-      <Badge c={GREEN} title="Pays manually (debit / cash / e-transfer)">Manual</Badge>
+      <Badge c={subsidized ? PURPLE : GREEN} title={`Pays manually (debit / cash / e-transfer)${grant}`}>Manual</Badge>
     ) : (
-      <Badge c={BLUE} title={fam?.card_last4 ? `Pre-authorized card ···${fam.card_last4}` : 'Pre-authorized credit card'}>Card pay</Badge>
+      <Badge c={subsidized ? PURPLE : BLUE} title={`${fam?.card_last4 ? `Pre-authorized card ···${fam.card_last4}` : 'Pre-authorized credit card'}${grant}`}>Card pay</Badge>
     );
-    const subsidy = s.subsidy && (
-      <Badge c={s.subsidy_status === 'pending' ? AMBER : PURPLE} title={s.subsidy_status === 'pending' ? `Applied ${s.subsidy_applied_on || '?'} — waiting` : `until ${s.subsidy_end_date || '?'}`}>
-        {(s.subsidy_name || 'Subsidy').trim()}{s.subsidy_status === 'pending' ? ' — waiting' : ''}
-      </Badge>
+    const subsidy = s.subsidy && s.subsidy_status === 'pending' && (
+      <Badge c={AMBER} title={`Applied ${s.subsidy_applied_on || '?'}`}>{(s.subsidy_name || 'Subsidy').trim()} — waiting</Badge>
     );
     const notes = [
       s.family_discount && 'Family -20%',
