@@ -53,7 +53,7 @@ export default function App() {
   }, []);
   useEffect(() => {
     const p = window.location.pathname;
-    if (isParentHost() || p === '/join' || p === '/trial' || p.startsWith('/clock') || p.startsWith('/pay/') || p.startsWith('/card/') || p.startsWith('/parent')) return;
+    if (p === '/join' || p === '/trial' || p.startsWith('/clock') || p.startsWith('/pay/') || p.startsWith('/card/') || p.startsWith('/parent')) return;
     const want = activeTab ? `#${activeTab}` : '';
     if (activeTab && window.location.hash.startsWith(`${want}/`)) return; // keep a sub-page (e.g. a student)
     if (window.location.hash !== want) window.history.replaceState(null, '', `${p}${window.location.search}${want}`);
@@ -65,9 +65,14 @@ export default function App() {
   if (publicPath === '/trial') return <TrialPage />;
   if (publicPath.startsWith('/pay/')) return <PayPage token={publicPath.slice(5)} />;
   if (publicPath.startsWith('/card/')) return <CardPage token={publicPath.slice(6)} />;
-  // Parent portal: its own address (teamhankook.canadataekwondo.org — every page
-  // there is the parent portal), /parent, and any parent login on the main address.
-  if (isParentHost() || publicPath === '/parent' || role === 'parent') return <ParentApp />;
+  // Parent portal: /parent, any parent login, and on the portal's own address
+  // (teamhankook.canadataekwondo.org) every page for anyone who isn't dojang
+  // staff. Dojang staff sign in there at /admin (and use /clock); once signed
+  // in, the normal portal opens at any page.
+  const staffPath = publicPath === '/admin' || publicPath === '/clock';
+  if (isParentHost() && !staffPath && (loading || (session && !role))) return <div style={{ padding: 40, color: '#5B5F56' }}>Loading...</div>;
+  const staffLogin = role === 'admin' || role === 'staff';
+  if ((!staffPath || role === 'parent') && (publicPath === '/parent' || role === 'parent' || (isParentHost() && !staffLogin))) return <ParentApp />;
 
   if (loading) {
     return <div style={{ padding: 40, color: '#5B5F56' }}>Loading...</div>;

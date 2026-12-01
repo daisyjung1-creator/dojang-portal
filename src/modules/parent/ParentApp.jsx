@@ -130,7 +130,7 @@ export default function ParentApp() {
       <Shell>
         <div style={card}>
           <p style={{ marginTop: 0 }}>This page is for parents. You're signed in with a dojang account.</p>
-          <a href={ADMIN_ORIGIN} style={primary}>Go to the dojang portal</a>
+          <a href={isParentHost() ? '/admin' : ADMIN_ORIGIN} style={primary}>Go to the dojang portal</a>
         </div>
       </Shell>
     );
