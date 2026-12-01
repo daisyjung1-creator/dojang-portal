@@ -9,6 +9,7 @@ import SearchSelect from '../../components/SearchSelect';
 import { money, formatDate, localISO } from '../../lib/invoiceUtils';
 import { fetchAll } from '../invoices/api';
 import MonthlyCalendars from './MonthlyCalendars';
+import ClosuresKeyDates from './ClosuresKeyDates';
 import FormBuilder, { cleanForm, formProblem, PreviewBody } from './FormBuilder';
 import EventResponses from './EventResponses';
 import EventSummary from './EventSummary';
@@ -144,6 +145,7 @@ export default function EventsPage() {
         </div>
       )}
       <MonthlyCalendars />
+      <ClosuresKeyDates />
       {edit && <EventForm event={edit} items={items} onClose={() => setEdit(null)} onDone={done} />}
     </>
   );

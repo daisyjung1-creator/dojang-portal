@@ -631,6 +631,16 @@ function CalendarTab({ d }) {
     .filter((c, i, all) => all.findIndex((x) => x.date === c.date && (x.class_name || '') === (c.class_name || '')) === i)
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   const events = (d.events || []).filter((e) => e.published && !e.archived && (e.end_date || e.start_date) >= today).slice(0, 6);
+  // Dates the dojang added by hand (Events → Key dates).
+  const [extraKeys, setExtraKeys] = useState([]);
+  useEffect(() => {
+    supabase.from('key_dates').select('id, date, title, note').gte('date', today).order('date').then(({ data }) => setExtraKeys(data || []));
+  }, []);
+  const keyDates = [
+    ...(d.next_test ? [{ key: 'test', date: d.next_test.date, title: 'Belt test (no regular classes)', note: 'Tentative — to be confirmed by official dojang announcement.' }] : []),
+    ...events.map((e) => ({ key: e.id, date: e.start_date, title: e.title })),
+    ...extraKeys.map((x) => ({ key: x.id, date: x.date, title: x.title, note: x.note })),
+  ].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   const monthName = (m) => new Date(m.slice(0, 10) + 'T12:00:00').toLocaleDateString('en-CA', { month: 'long', year: 'numeric' });
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(300px, 100%), 1fr))', gap: 14, alignItems: 'start' }}>
@@ -665,16 +675,13 @@ function CalendarTab({ d }) {
         </div>
         <div style={card}>
           <h2 style={h2}><Award size={17} /> Key dates</h2>
-          {d.next_test && (
-            <div style={{ fontSize: 16, padding: '4px 0' }}>
-              <b style={{ fontWeight: 600 }}>{fday(d.next_test.date)}</b> · Belt test (no regular classes)
-              <div style={{ fontSize: 13, color: C.soft }}>Tentative — to be confirmed by official dojang announcement.</div>
+          {keyDates.map((x) => (
+            <div key={x.key} style={{ fontSize: 16, padding: '4px 0' }}>
+              <b style={{ fontWeight: 600 }}>{fday(x.date)}</b> · {x.title}
+              {x.note && <div style={{ fontSize: 13, color: C.soft }}>{x.note}</div>}
             </div>
-          )}
-          {events.map((e) => (
-            <div key={e.id} style={{ fontSize: 16, padding: '4px 0' }}><b style={{ fontWeight: 600 }}>{fday(e.start_date)}</b> · {e.title}</div>
           ))}
-          {!d.next_test && !events.length && <p style={{ fontSize: 14, color: C.soft, margin: 0 }}>Nothing scheduled yet.</p>}
+          {!keyDates.length && <p style={{ fontSize: 14, color: C.soft, margin: 0 }}>Nothing scheduled yet.</p>}
         </div>
       </div>
     </div>
