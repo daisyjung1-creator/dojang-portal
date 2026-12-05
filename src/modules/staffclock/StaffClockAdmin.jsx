@@ -459,8 +459,6 @@ function ScheduleTab({ employees, colorMap }) {
   const [qfEnd, setQfEnd] = useState('18:00')
   const [qfApplying, setQfApplying] = useState(false)
   const [qfResult, setQfResult] = useState(null)
-  const [emailSending, setEmailSending] = useState(false)
-  const [emailResult, setEmailResult] = useState('')
   const [events, setEvents] = useState([])
   const [eventModal, setEventModal] = useState(null) // { id?, date, type, title, note }
   const gridRef = useRef(null)
@@ -474,7 +472,6 @@ function ScheduleTab({ employees, colorMap }) {
   const [unavail, setUnavail] = useState([])
   const [unavailOpen, setUnavailOpen] = useState(false)
   const [copyOpen, setCopyOpen] = useState(false)
-  const [capturing, setCapturing] = useState(false) // hides "Can't" marks while taking the emailed picture
   const nameById = useMemo(() => Object.fromEntries(employees.map((e) => [e.id, e.name])), [employees])
 
   // Presets = the shift times used most in the last 3 months (plus the usual ones).
@@ -533,7 +530,7 @@ function ScheduleTab({ employees, colorMap }) {
   const blockedFor = (empId, dateStr) => timeOff.find((t) => t.employee_id === empId && t.date === dateStr)
   const eventsFor = (dateStr) => events.filter((e) => e.date === dateStr)
   const isHoliday = (dateStr) => events.some((e) => e.date === dateStr && e.type === 'holiday')
-  const unavailFor = (empId, dateStr) => !capturing && unavail.find((r) => r.employee_id === empId && ruleCovers(r, dateStr))
+  const unavailFor = (empId, dateStr) => unavail.find((r) => r.employee_id === empId && ruleCovers(r, dateStr))
   // Ask again before putting someone on a day they said they can't work.
   const okToSchedule = async (emp, dateStr) => {
     const rule = unavailFor(emp.id, dateStr)
@@ -733,38 +730,6 @@ function ScheduleTab({ employees, colorMap }) {
     refresh()
   }
 
-  const emailScheduleToEmployees = async () => {
-    if (!gridRef.current) return
-    const recipients = employees.filter((e) => e.email)
-    if (recipients.length === 0) { setEmailResult('No employees have an email on file yet.'); return }
-    setEmailSending(true)
-    setEmailResult('')
-    try {
-      setCapturing(true)
-      await new Promise((r) => setTimeout(r, 60))
-      const canvas = await html2canvas(gridRef.current, { backgroundColor: '#F5F3EE', scale: 2 })
-      setCapturing(false)
-      const dataUrl = canvas.toDataURL('image/png')
-      const base64 = dataUrl.split(',')[1]
-      const monthLabel = monthBase.toLocaleString('en-US', { month: 'long' })
-      const { data: settings } = await supabase.from('admin_settings').select('notify_email').eq('id', 1).single()
-      const to = [...new Set([...recipients.map((e) => e.email.trim().toLowerCase()), (settings?.notify_email || '').trim().toLowerCase()].filter(Boolean))]
-      const { error: sendErr } = await emailScheduleImage(
-        to,
-        `Schedule for ${monthLabel} ${monthBase.getFullYear()}`,
-        `Attached is the team schedule for ${monthLabel} ${monthBase.getFullYear()}.`,
-        `schedule-${monthLabel}-${monthBase.getFullYear()}.png`,
-        base64,
-      )
-      if (sendErr) throw sendErr
-      await logAction('email_schedule', null, `Emailed the ${monthLabel} ${monthBase.getFullYear()} schedule to ${recipients.length} employee(s)`)
-      setEmailResult(`Sent to ${recipients.length} employee${recipients.length === 1 ? '' : 's'}.`)
-    } catch (e) {
-      setEmailResult('Could not send the schedule email. Please try again.')
-    }
-    setCapturing(false)
-    setEmailSending(false)
-  }
 
   if (employees.length === 0) {
     return <div style={{ color: COLORS.textFaint, textAlign: 'center', padding: 40 }}>Add an employee first.</div>
@@ -824,14 +789,6 @@ function ScheduleTab({ employees, colorMap }) {
               <Copy size={15} /> Copy week → next
             </button>
           )}
-          {view === 'month' && (
-            <button onClick={emailScheduleToEmployees} disabled={emailSending} style={{
-              display: 'flex', alignItems: 'center', gap: 6, background: '#FFF', color: COLORS.textMuted,
-              border: `1px solid ${COLORS.inputLine}`, borderRadius: 10, padding: '9px 14px', fontWeight: 700, fontSize: 13,
-            }}>
-              <Mail size={15} /> {emailSending ? 'Sending…' : 'Email Schedule'}
-            </button>
-          )}
           <button onClick={openQuickFill} style={{
             display: 'flex', alignItems: 'center', gap: 6, background: COLORS.amber, color: COLORS.navy,
             border: 'none', borderRadius: 10, padding: '9px 14px', fontWeight: 700, fontSize: 13,
@@ -841,7 +798,6 @@ function ScheduleTab({ employees, colorMap }) {
         </div>
       </div>
 
-      {emailResult && <div style={{ fontSize: 13, fontWeight: 700, color: emailResult.startsWith('Sent') ? COLORS.teal : COLORS.rust, marginBottom: 14 }}>{emailResult}</div>}
       <div style={{ background: '#FFF', border: `1px solid ${COLORS.cardLine}`, borderRadius: 12, padding: '10px 12px', marginBottom: 10 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12.5, fontWeight: 700, color: COLORS.textMuted, marginRight: 4 }}><Paintbrush size={14} /> Tap to fill</span>
@@ -1666,6 +1622,7 @@ function HoursTab({ employees }) {
   const [monthOffset, setMonthOffset] = useState(0)
   const [who, setWho] = useState('all')
   const [entries, setEntries] = useState([])
+  const [payDays, setPayDays] = useState([]) // hours set or added by hand in Pay Hours
   const [scheduleMap, setScheduleMap] = useState({})
   const [loading, setLoading] = useState(true)
   const [editingEntry, setEditingEntry] = useState(null)
@@ -1689,8 +1646,11 @@ function HoursTab({ employees }) {
     if (who !== 'all') query = query.eq('employee_id', who)
     let scheduleQuery = supabase.from('schedule').select('*').gte('date', from).lte('date', to)
     if (who !== 'all') scheduleQuery = scheduleQuery.eq('employee_id', who)
-    const [entriesRes, scheduleRes] = await Promise.all([query, scheduleQuery])
+    let payQuery = supabase.from('staff_clock_pay_days').select('*').gte('date', from).lte('date', to)
+    if (who !== 'all') payQuery = payQuery.eq('employee_id', who)
+    const [entriesRes, scheduleRes, payRes] = await Promise.all([query, scheduleQuery, payQuery])
     setEntries(entriesRes.data || [])
+    setPayDays(payRes.data || [])
     const map = {}
     ;(scheduleRes.data || []).forEach((s) => { map[`${s.employee_id}_${s.date}`] = s })
     setScheduleMap(map)
@@ -1698,7 +1658,18 @@ function HoursTab({ employees }) {
   }
   useEffect(() => { refresh() }, [year, month, who])
 
-  const totalMins = entries.reduce((sum, e) => e.clock_out ? sum + minutesBetween(e.clock_in, e.clock_out) : sum, 0)
+  // Days with hand-entered time and no clock record (events, meetings…) show as their own rows;
+  // on days with clock records, the hand-set pay hours show under that day's entry.
+  const clockedKeys = new Set(entries.map((e) => `${e.employee_id}_${e.date}`))
+  const payByKey = Object.fromEntries(payDays.map((p) => [`${p.employee_id}_${p.date}`, p]))
+  const addedRows = payDays.filter((p) => !clockedKeys.has(`${p.employee_id}_${p.date}`) && Number(p.minutes) > 0)
+  const shownPayNote = new Set()
+  const items = [
+    ...entries.map((e) => ({ kind: 'entry', e, date: e.date, sort: e.clock_in })),
+    ...addedRows.map((p) => ({ kind: 'added', p, date: p.date, sort: `${p.date}T23:59` })),
+  ].sort((a, b) => (a.date === b.date ? String(a.sort).localeCompare(String(b.sort)) : a.date.localeCompare(b.date)))
+  const addedMins = addedRows.reduce((sum, p) => sum + Number(p.minutes), 0)
+  const totalMins = entries.reduce((sum, e) => e.clock_out ? sum + minutesBetween(e.clock_in, e.clock_out) : sum, 0) + addedMins
 
   const exportToExcel = () => {
     const rows = entries.map((e) => {
@@ -1715,10 +1686,16 @@ function HoursTab({ employees }) {
         'Hours Worked': mins !== null ? (mins / 60).toFixed(2) : '',
         'Late (min)': lateMins || '',
         'Overtime (min)': overtimeMins || '',
+        Note: payByKey[`${e.employee_id}_${e.date}`] ? `Pay hours set by hand: ${(Number(payByKey[`${e.employee_id}_${e.date}`].minutes) / 60).toFixed(2)}${payByKey[`${e.employee_id}_${e.date}`].note ? ` (${payByKey[`${e.employee_id}_${e.date}`].note})` : ''}` : '',
       }
     })
+    addedRows.forEach((p) => rows.push({
+      Employee: nameById[p.employee_id] || 'Unknown', Date: p.date, 'Clock In': '', 'Clock Out': '',
+      'Hours Worked': (Number(p.minutes) / 60).toFixed(2), 'Late (min)': '', 'Overtime (min)': '', Note: `Added by hand${p.note ? `: ${p.note}` : ''}`,
+    }))
+    rows.sort((a, b) => a.Date.localeCompare(b.Date))
     const ws = XLSX.utils.json_to_sheet(rows)
-    ws['!cols'] = [{ wch: 18 }, { wch: 12 }, { wch: 10 }, { wch: 12 }, { wch: 13 }, { wch: 11 }, { wch: 14 }]
+    ws['!cols'] = [{ wch: 18 }, { wch: 12 }, { wch: 10 }, { wch: 12 }, { wch: 13 }, { wch: 11 }, { wch: 14 }, { wch: 40 }]
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, ws, 'Hours')
     const monthLabel = base.toLocaleString('en-US', { month: 'short' })
@@ -1739,9 +1716,9 @@ function HoursTab({ employees }) {
             <option value="all">All Employees</option>
             {employees.map((emp) => <option key={emp.id} value={emp.id}>{emp.name}</option>)}
           </select>
-          <button onClick={exportToExcel} disabled={entries.length === 0} style={{
+          <button onClick={exportToExcel} disabled={items.length === 0} style={{
             display: 'flex', alignItems: 'center', gap: 7, background: COLORS.teal, color: '#FFF', border: 'none',
-            borderRadius: 10, padding: '10px 16px', fontWeight: 700, fontSize: 14, opacity: entries.length === 0 ? 0.5 : 1,
+            borderRadius: 10, padding: '10px 16px', fontWeight: 700, fontSize: 14, opacity: items.length === 0 ? 0.5 : 1,
           }}>
             <Download size={16} /> Export Excel
           </button>
@@ -1752,15 +1729,39 @@ function HoursTab({ employees }) {
         <div>
           <div style={{ fontSize: 12, color: COLORS.textFaint, fontWeight: 600, marginBottom: 4 }}>Total hours</div>
           <div className="mono" style={{ fontSize: 30, fontWeight: 700, color: COLORS.amber }}>{fmtHM(totalMins)}</div>
+          {addedMins > 0 && <div style={{ fontSize: 12, color: COLORS.textFaint, marginTop: 2 }}>incl. {fmtHM(addedMins)} added by hand</div>}
         </div>
         <BarChart3 size={32} color={COLORS.teal} />
       </div>
 
-      {loading ? <div style={{ color: COLORS.textFaint, textAlign: 'center', padding: 40 }}>Loading…</div> : entries.length === 0 ? (
+      {loading ? <div style={{ color: COLORS.textFaint, textAlign: 'center', padding: 40 }}>Loading…</div> : items.length === 0 ? (
         <div style={{ color: COLORS.textFaint, fontSize: 14, textAlign: 'center', padding: 40 }}>No records this month.</div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {entries.map((e) => {
+          {items.map((it) => {
+            if (it.kind === 'added') {
+              const p = it.p
+              const d = parseLocalDate(p.date)
+              return (
+                <div key={`add-${p.employee_id}-${p.date}`} style={{ background: '#FFF', border: `1px dashed ${COLORS.teal}88`, borderRadius: 12, padding: '12px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <span style={{ width: 8, height: 8, borderRadius: 999, background: colorById[p.employee_id] }} />
+                    <div>
+                      <div style={{ fontWeight: 700, fontSize: 14, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        {DAYS[d.getDay()]}, {d.getMonth() + 1}/{d.getDate()} {who === 'all' ? `· ${nameById[p.employee_id] || 'Unknown'}` : ''}
+                        <Badge color={COLORS.teal}>Added by you</Badge>
+                      </div>
+                      <div style={{ fontSize: 12, color: COLORS.textFaint }}>{p.note || 'Added time'} · no clock-in · change it in Pay Hours</div>
+                    </div>
+                  </div>
+                  <div className="mono" style={{ fontWeight: 700, fontSize: 15, color: COLORS.navy }}>{fmtHM(Number(p.minutes))}</div>
+                </div>
+              )
+            }
+            const e = it.e
+            const pk = `${e.employee_id}_${e.date}`
+            const payNote = payByKey[pk] && !shownPayNote.has(pk) ? payByKey[pk] : null
+            if (payNote) shownPayNote.add(pk)
             const d = parseLocalDate(e.date)
             const mins = e.clock_out ? minutesBetween(e.clock_in, e.clock_out) : null
             const lateMins = getLateMinutes(e.clock_in, scheduleMap[`${e.employee_id}_${e.date}`]?.start_time, e.date)
@@ -1780,6 +1781,11 @@ function HoursTab({ employees }) {
                     <div className="mono" style={{ fontSize: 12, color: COLORS.textFaint }}>
                       {formatClockTime(new Date(e.clock_in))} – {e.clock_out ? formatClockTime(new Date(e.clock_out)) : 'in progress'}
                     </div>
+                    {payNote && (
+                      <div style={{ fontSize: 12, color: COLORS.teal, fontWeight: 600, marginTop: 2 }}>
+                        Pay hours set by you: {fmtHM(Number(payNote.minutes))}{payNote.note ? ` · ${payNote.note}` : ''}
+                      </div>
+                    )}
                   </div>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
