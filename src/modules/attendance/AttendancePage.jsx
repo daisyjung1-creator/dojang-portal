@@ -15,6 +15,8 @@ import Field from '../../components/Field';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import EmailComposeModal from '../../components/EmailComposeModal';
 import Kiosk from './Kiosk';
+import { fetchAll } from '../invoices/api';
+import { classesSince, countStart, MIN_CLASSES } from '../../lib/beltTesting';
 import AttendanceMonth from './AttendanceMonth';
 import ClassDaysSetup from './ClassDaysSetup';
 
@@ -76,7 +78,8 @@ export default function AttendancePage() {
     setCancellations(cx || []);
     const [{ data: s }, { data: a }, { data: m }, { data: p }, { data: pk }, { data: st }] = await Promise.all([
       supabase.from('students').select('*').order('name'),
-      supabase.from('attendance').select('*'),
+      // All of it (more than 1000 rows, the most one request returns).
+      fetchAll(() => supabase.from('attendance').select('*').order('date').order('id')),
       supabase.from('makeup_records').select('*'),
       supabase.from('payments').select('*'),
       supabase.from('private_packages').select('*').order('purchased_date'),
@@ -1422,37 +1425,56 @@ const shortTime = (t) => {
   return `${((h + 11) % 12) + 1}:${String(m || 0).padStart(2, '0')}`;
 };
 
+// Classes attended, as bars: this month, this billing cycle (both against the
+// classes expected from classes-per-week) and since the last belt test
+// (against the 21 needed to test).
+function ClassBars({ student, sum, records }) {
+  const since = classesSince(student, records);
+  const rows = [
+    { label: 'This month', n: sum.month.classes, goal: sum.month.expected, sub: `${formatDate(sum.month.from)} – ${formatDate(sum.month.to)}`, extra: `${sum.month.absent} absent · ${sum.month.excused} excused` },
+    sum.cycle && { label: 'This billing cycle', n: sum.cycle.classes, goal: sum.cycle.expected, sub: `${formatDate(sum.cycle.from)} – ${formatDate(sum.cycle.to)}`, extra: `${sum.cycle.absent} absent · ${sum.cycle.excused} excused` },
+    { label: 'Since last belt test', n: since, goal: MIN_CLASSES, goalLabel: `${MIN_CLASSES} to test`, sub: student.last_test_date ? `since ${formatDate(student.last_test_date)}` : `since ${formatDate(countStart(student))} (no test yet)`, ready: since >= MIN_CLASSES },
+  ].filter(Boolean);
+  const max = Math.max(...rows.map((r) => Math.max(r.n, r.goal || 0)), 1);
+  return (
+    <div style={{ ...styles.metricCard, marginBottom: 12 }} data-testid="class-bars">
+      <p style={{ ...styles.metricLabel, marginBottom: 10 }}>Classes attended</p>
+      {rows.map((r) => {
+        const pct = (r.n / max) * 100;
+        const goalPct = r.goal ? (r.goal / max) * 100 : null;
+        const colour = r.ready ? 'var(--dp-success)' : r.goal && r.n < r.goal * 0.6 ? 'var(--dp-warning)' : '#2B5C8A';
+        return (
+          <div key={r.label} style={{ display: 'grid', gridTemplateColumns: 'minmax(120px, 160px) 1fr 70px', gap: 10, alignItems: 'center', marginBottom: 10 }}>
+            <div>
+              <div style={{ fontSize: 13, fontWeight: 600 }}>{r.label}</div>
+              <div style={{ fontSize: 11.5, color: 'var(--dp-ink-soft)' }}>{r.sub}</div>
+            </div>
+            <div style={{ position: 'relative', height: 18, background: 'var(--dp-canvas)', borderRadius: 4 }} title={`${r.n} class${r.n === 1 ? '' : 'es'}${r.goal ? ` of ${r.goal} ${r.goalLabel ? '' : 'expected'}`.trimEnd() : ''}${r.extra ? ` · ${r.extra}` : ''}`}>
+              <div style={{ width: `${pct}%`, height: '100%', background: colour, borderRadius: 4, minWidth: r.n ? 3 : 0 }} />
+              {goalPct != null && <div aria-hidden="true" style={{ position: 'absolute', top: -3, bottom: -3, left: `calc(${goalPct}% - 1px)`, width: 2, background: 'var(--dp-ink)' }} />}
+            </div>
+            <div style={{ fontSize: 14, fontVariantNumeric: 'tabular-nums', textAlign: 'right' }}>
+              <b>{r.n}</b>
+              {r.goal ? <span style={{ color: 'var(--dp-ink-soft)', fontSize: 12 }}> / {r.goal}</span> : null}
+            </div>
+          </div>
+        );
+      })}
+      <p style={{ fontSize: 11.5, color: 'var(--dp-ink-soft)', margin: 0 }}>Line = classes expected (from classes per week) · for the belt test, the {MIN_CLASSES} classes needed{rows[rows.length - 1].ready ? ' — ready ✓' : ''}</p>
+    </div>
+  );
+}
+
 function StudentAttendance({ student, records, packages, compact, onClear, schedule = [] }) {
   if (!student) return null;
   const plan = weeklyPlan(student, schedule);
   const planDays = new Set(plan.map((c) => c.weekday));
   const sum = studentSummary(student, records, packages);
   const sorted = records.slice().sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-  const box = (title, p) => (
-    <div style={{ ...styles.metricCard, flex: 1, minWidth: 180 }}>
-      <p style={styles.metricLabel}>{title}</p>
-      {p ? (
-        <>
-          <p style={{ ...styles.metricValue, fontSize: 22 }}>
-            {p.classes}
-            {p.expected ? <span style={{ fontSize: 13, color: 'var(--dp-ink-faint)', fontWeight: 400 }}> / ~{p.expected} expected</span> : <span style={{ fontSize: 13, color: 'var(--dp-ink-faint)', fontWeight: 400 }}> classes</span>}
-          </p>
-          <p style={{ fontSize: 12, color: 'var(--dp-ink-soft)', margin: '4px 0 0' }}>
-            {formatDate(p.from)} – {formatDate(p.to)}
-            <br />
-            {p.absent} absent · {p.excused} excused · {p.vacation} vacation{p.privateMinutes ? ` · private ${minutesLabel(p.privateMinutes)}` : ''}
-          </p>
-        </>
-      ) : (
-        <p style={{ fontSize: 13, color: 'var(--dp-ink-faint)' }}>No billing date set</p>
-      )}
-    </div>
-  );
   return (
     <>
+      <ClassBars student={student} sum={sum} records={records} />
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
-        {box('This month', sum.month)}
-        {box('This billing cycle', sum.cycle)}
         {(sum.privateBought > 0 || sum.privateUsed > 0) && (
           <div style={{ ...styles.metricCard, flex: 1, minWidth: 150 }}>
             <p style={styles.metricLabel}>Private lessons left</p>

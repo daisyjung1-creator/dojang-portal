@@ -699,13 +699,18 @@ function BeltJourney({ s, since, tapes, children }) {
   );
 }
 
-// One belt in the journey strip: the belt colour, and for stripe belts the
-// next colour as a stripe along the middle (like the real belt).
+// One belt in the journey strip: the belt colour, for stripe belts the next
+// colour as a stripe along the middle (like the real belt), and for black
+// stripe 1–4 the coloured tapes wrapped round it.
 function JourneyBelt({ belt, faded }) {
   const p = beltPaint(belt);
   return (
     <div title={belt} style={{ flex: 1, height: 22, borderRadius: 4, background: p.fill, border: `1px solid ${p.edge}`, boxSizing: 'border-box', position: 'relative', overflow: 'hidden', opacity: faded ? 0.25 : 1 }}>
       {p.stripe && <div style={{ position: 'absolute', left: 0, right: 0, top: '34%', height: '32%', background: p.stripe }} />}
+      {/* Black stripe 1–4: a coloured tape wrapped round the belt per level (yellow, green, blue, red). */}
+      {p.stickers.map((c, i) => (
+        <div key={i} style={{ position: 'absolute', top: 0, bottom: 0, right: 8 + i * 11, width: 7, background: c, borderLeft: '1px solid rgba(0,0,0,.25)', borderRight: '1px solid rgba(0,0,0,.25)' }} />
+      ))}
     </div>
   );
 }

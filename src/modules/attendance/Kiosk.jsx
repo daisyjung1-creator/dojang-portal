@@ -62,6 +62,8 @@ export default function Kiosk({ students, attendance, makeupRecords, schedule, c
     if (!cls) return [];
     const list = students
       .filter((s) => !s.billing_exempt && splitClasses(s.class_name).includes(cls.class_name) && (!s.enroll_date || s.enroll_date <= now.date))
+      // On hold (break): not on the list that day. (If one still comes, staff add them as a drop-in.)
+      .filter((s) => !(s.hold_until && now.date <= s.hold_until && now.date >= (s.hold_from || now.date)))
       .map((s) => ({ s, off: !comesOn(s, cls.weekday, cls.class_name), rec: attendance.find((a) => a.student_id === s.id && a.date === now.date && a.class_name === cls.class_name) }));
     const guests = makeupRecords
       .filter((m) => (m.status === 'reserved' || m.status === 'completed') && m.reservation_date === now.date && (m.reservation_class_name || m.class_name) === cls.class_name)

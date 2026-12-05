@@ -51,13 +51,15 @@ export default function AttendanceMonth({ students, attendance, schedule, classe
     const k = q.trim().toLowerCase();
     return students
       .filter((s) => (cls === 'all' || inClass(s, cls)) && (!k || s.name.toLowerCase().includes(k)))
+      // On hold for the whole month and no classes that month: leave them off.
+      .filter((s) => !(s.hold_until && (s.hold_from || days[0]) <= days[0] && s.hold_until >= days[nDays - 1] && !byStudentDay[s.id]))
       .map((s) => {
         const mine = splitClasses(s.class_name);
         const weekdays = new Set(schedule.filter((c) => c.active !== false && mine.includes(c.class_name) && (cls === 'all' || c.class_name === cls) && (!s.class_days?.length || s.class_days.includes(`${c.weekday}:${c.class_name}`))).map((c) => c.weekday));
         const recs = Object.values(byStudentDay[s.id] || {}).flat().filter((r) => cls === 'all' || r.class_name === cls || r.status === 'private');
         return { s, weekdays, total: classCount(recs.filter((r) => r.status !== 'private')), absent: recs.filter((r) => r.status === 'absent').length };
       });
-  }, [students, cls, q, schedule, byStudentDay]);
+  }, [students, cls, q, schedule, byStudentDay, month]);
 
   const dayInfo = days.map((d) => {
     const wd = new Date(d + 'T00:00:00').getDay();
