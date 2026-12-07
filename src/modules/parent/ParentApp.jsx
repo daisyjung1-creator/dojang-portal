@@ -319,7 +319,7 @@ function ParentPortal({ onSignOut, preview }) {
     const sids = (core.students || []).map((s) => s.id);
     const ids = sids.length ? sids : ['00000000-0000-0000-0000-000000000000'];
     const [inv, att, tapes, events, signups, guests, makeups, notices, closed, cals] = await Promise.all([
-      supabase.from('invoice_summary').select('*').eq('customer_id', fam).eq('voided', false).order('invoice_date', { ascending: false }),
+      supabase.from('invoice_summary').select('*').eq('customer_id', fam).eq('voided', false).eq('hidden_from_parents', false).order('invoice_date', { ascending: false }),
       supabase.from('attendance').select('student_id, date, status, class_name').in('student_id', ids).gte('date', since),
       supabase.from('student_tapes').select('student_id, belt, tape').in('student_id', ids),
       supabase.from('events').select('*').eq('published', true).eq('archived', false).order('start_date'),

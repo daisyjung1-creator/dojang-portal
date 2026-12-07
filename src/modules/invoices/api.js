@@ -63,6 +63,7 @@ export async function saveInvoice(form, lines, existingId) {
     due_date: form.due_date || null,
     gst_rate: Number(form.gst_rate) || 0,
     notes: form.notes || null,
+    hidden_from_parents: !!form.hidden_from_parents,
     subtotal: totals.subtotal,
     gst_amount: totals.gst,
     total: totals.total,

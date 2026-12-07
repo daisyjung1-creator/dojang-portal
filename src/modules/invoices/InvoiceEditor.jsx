@@ -462,6 +462,11 @@ export default function InvoiceEditor({ settings, customers, items, students, ed
           <Field label="Notes (shown on invoice)">
             <textarea className="dp-input" rows={3} style={{ width: '100%', resize: 'vertical' }} value={form.notes || ''} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
           </Field>
+          <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13.5, marginBottom: 6 }}>
+            <input type="checkbox" checked={!!form.hidden_from_parents} onChange={(e) => setForm({ ...form, hidden_from_parents: e.target.checked })} />
+            Hide from parent portal
+            <span style={{ color: 'var(--dp-ink-faint)' }}>— parents won't see it until you uncheck this</span>
+          </label>
           {famCredit > 0.004 && (
             <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13.5, marginBottom: 6, color: 'var(--dp-success)' }}>
               <input type="checkbox" checked={useFamCredit} onChange={(e) => setUseFamCredit(e.target.checked)} />

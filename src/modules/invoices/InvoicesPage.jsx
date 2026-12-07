@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, Search, Download, Pencil, Trash2 } from 'lucide-react';
+import { Plus, Search, Download, Pencil, Trash2, Eye, EyeOff } from 'lucide-react';
 import { supabase } from '../../supabaseClient';
 import { styles } from '../../lib/uiStyles';
 import { money, PERIODS, periodRange, useRememberedPeriod, INVOICE_STATUS_STYLES, downloadCSV } from '../../lib/invoiceUtils';
@@ -56,6 +56,14 @@ export default function InvoicesPage() {
         setFlash(error ? 'Could not delete: ' + error.message : `Invoice #${i.invoice_number} deleted.`);
       },
     });
+  }
+
+  async function toggleHidden(i) {
+    const hide = !i.hidden_from_parents;
+    const { error } = await supabase.from('invoices').update({ hidden_from_parents: hide }).eq('id', i.id);
+    if (error) return setFlash('Could not change: ' + error.message);
+    setInvoices((list) => list.map((x) => (x.id === i.id ? { ...x, hidden_from_parents: hide } : x)));
+    setFlash(`Invoice #${i.invoice_number} is ${hide ? 'hidden from' : 'now shown in'} the parent portal.`);
   }
 
   useEffect(() => {
@@ -193,20 +201,23 @@ export default function InvoicesPage() {
                 <th style={{ textAlign: 'right' }}>Amount</th>
                 <th style={{ textAlign: 'right' }}>Due</th>
                 <th>Status</th>
-                <th style={{ width: 76 }}></th>
+                <th style={{ width: 106 }}></th>
               </tr>
             </thead>
             <tbody>
               {filtered.map((i) => (
                 <tr key={i.id} className="dp-row" style={{ cursor: 'pointer', opacity: i.voided ? 0.55 : 1 }} onClick={() => setPreviewId(i.id)}>
                   <td>{i.invoice_date}</td>
-                  <td style={{ fontWeight: 500 }}>{i.is_opening_balance ? <span style={{ color: 'var(--dp-ink-faint)', fontWeight: 400 }}>Opening</span> : i.invoice_number}</td>
+                  <td style={{ fontWeight: 500 }}>{i.is_opening_balance ? <span style={{ color: 'var(--dp-ink-faint)', fontWeight: 400 }}>Opening</span> : i.invoice_number}
+                    {i.hidden_from_parents && <span title="Hidden from parent portal" style={{ marginLeft: 6, color: 'var(--dp-ink-faint)', fontSize: 12, fontWeight: 400, whiteSpace: 'nowrap' }}><EyeOff size={12} style={{ verticalAlign: -2 }} /> Hidden</span>}
+                  </td>
                   <td>{i.customer_name}</td>
                   <td style={{ textAlign: 'right' }}>{money(i.total)}</td>
                   <td style={{ textAlign: 'right', color: Number(i.balance) > 0 && !i.voided ? 'var(--dp-danger)' : 'var(--dp-ink-faint)' }}>{Number(i.balance) > 0 && !i.voided ? money(i.balance) : ''}</td>
                   <td><StatusPill status={i.status} /></td>
                   <td onClick={(e) => e.stopPropagation()}>
                     <div style={{ display: 'flex', gap: 4 }}>
+                      <button aria-label={i.hidden_from_parents ? 'Show to parents' : 'Hide from parents'} title={i.hidden_from_parents ? 'Show in parent portal' : 'Hide from parent portal'} className="dp-btn" style={{ padding: 5 }} onClick={() => toggleHidden(i)}>{i.hidden_from_parents ? <Eye size={13} /> : <EyeOff size={13} />}</button>
                       <button aria-label="Edit" title="Edit" className="dp-btn" style={{ padding: 5 }} onClick={() => editInvoice(i)}><Pencil size={13} /></button>
                       <button aria-label="Delete" title="Delete" className="dp-btn dp-btn-danger" style={{ padding: 5 }} onClick={() => askDelete(i)}><Trash2 size={13} /></button>
                     </div>
