@@ -1,12 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, Upload, Trash2, Eye, EyeOff, ChevronLeft, ChevronRight, Clock, X } from 'lucide-react';
+import { Plus, Upload, Trash2, Eye, EyeOff, ChevronLeft, ChevronRight, Clock, X, Mail, Download } from 'lucide-react';
 import { supabase } from '../../supabaseClient';
 import { styles } from '../../lib/uiStyles';
 import { todayISO, addDaysISO } from '../../lib/billingDates';
 import Modal from '../../components/Modal';
 import Field from '../../components/Field';
 import { askConfirm } from '../../lib/dialogs';
-import { BUCKET, FREE_STORAGE_BYTES, KEEP_DAYS, mb, shrinkPhoto, signedUrls, daysLeft } from '../../lib/photos';
+import { BUCKET, FREE_STORAGE_BYTES, KEEP_DAYS, mb, shrinkPhoto, signedUrls, daysLeft, queuePhotoEmails } from '../../lib/photos';
+import { PARENT_ORIGIN } from '../../lib/parentPortal';
+
+const PHOTOS_LINK = `${PARENT_ORIGIN}/?tab=photos`;
 
 // Admin: photo albums for the parent portal. Photos are shrunk in the browser
 // before upload. Albums are kept 30 days (counted from publishing), then a
@@ -180,7 +183,15 @@ function AlbumDetail({ album, photos, events, today, onBack, onEdit, reload, onD
   const [progress, setProgress] = useState(null); // { done, total, failed: [] }
   const [msg, setMsg] = useState('');
   const [view, setView] = useState(null);
+  const [families, setFamilies] = useState(null); // families with a portal login
+  const [views, setViews] = useState([]);
+  const [publishing, setPublishing] = useState(null); // { email, remind, busy }
+  const [showWho, setShowWho] = useState(false);
   const fileRef = useRef(null);
+  useEffect(() => {
+    supabase.rpc('photo_portal_families').then(({ data }) => setFamilies(data || []));
+    supabase.from('photo_album_views').select('*').eq('album_id', album.id).then(({ data }) => setViews(data || []));
+  }, [album.id]);
   const size = photos.reduce((t, p) => t + Number(p.bytes || 0) + Number(p.thumb_bytes || 0), 0);
   const left = daysLeft(album.expires_on, today);
   const ev = events.find((e) => e.id === album.event_id);
@@ -220,12 +231,33 @@ function AlbumDetail({ album, photos, events, today, onBack, onEdit, reload, onD
     reload();
   }
 
-  async function togglePublish() {
-    const on = !album.published;
-    const patch = on ? { published: true, published_at: new Date().toISOString(), expires_on: addDaysISO(today, KEEP_DAYS) } : { published: false };
-    const { error } = await supabase.from('photo_albums').update(patch).eq('id', album.id);
+  async function hide() {
+    const { error } = await supabase.from('photo_albums').update({ published: false }).eq('id', album.id);
     if (error) return setMsg(error.message);
-    setMsg(on ? `Published — parents can see it until ${fmtDay(patch.expires_on)}.` : 'Hidden from parents.');
+    setMsg('Hidden from parents.');
+    reload();
+  }
+
+  async function publish() {
+    const f = publishing;
+    const wasPublished = album.published;
+    setPublishing({ ...f, busy: true });
+    const patch = wasPublished ? { remind: f.remind } : { published: true, published_at: new Date().toISOString(), expires_on: addDaysISO(today, KEEP_DAYS), remind: f.remind };
+    const { error } = await supabase.from('photo_albums').update(patch).eq('id', album.id);
+    if (error) { setPublishing({ ...f, busy: false }); return setMsg(error.message); }
+    let sent = 0;
+    if (f.email) {
+      try {
+        sent = await queuePhotoEmails('new', { ...album, ...patch }, families || [], PHOTOS_LINK);
+        await supabase.from('photo_albums').update({ announced_at: new Date().toISOString() }).eq('id', album.id);
+      } catch (e) {
+        setPublishing(null);
+        reload();
+        return setMsg(`Published, but the email couldn't be sent: ${e.message}`);
+      }
+    }
+    setPublishing(null);
+    setMsg(`${wasPublished ? 'Saved' : `Published — parents can see it until ${fmtDay(patch.expires_on)}`}.${sent ? ` Emailing ${sent} famil${sent === 1 ? 'y' : 'ies'} (see Email → history).` : ''}`);
     reload();
   }
 
@@ -286,11 +318,10 @@ function AlbumDetail({ album, photos, events, today, onBack, onEdit, reload, onD
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button className="dp-btn" onClick={onEdit}>Edit</button>
           <button className="dp-btn" onClick={keepLonger} title={`Keep ${KEEP_DAYS} days from today`}><Clock size={14} /> Keep {KEEP_DAYS} more days</button>
+          {album.published && !album.announced_at && <button className="dp-btn" onClick={() => setPublishing({ email: true, remind: album.remind !== false })}><Mail size={14} /> Email parents</button>}
           <button className={album.published ? 'dp-btn' : 'dp-btn dp-btn-primary'} disabled={!album.published && !photos.length} onClick={async () => {
-            const ok = album.published
-              ? await askConfirm('Parents won’t see this album until you publish it again.', { title: 'Hide from parents?', confirmLabel: 'Hide' })
-              : await askConfirm(`All logged-in parents will be able to see and download these ${photos.length} photos. The album will be deleted on ${fmtDay(addDaysISO(today, KEEP_DAYS))} (${KEEP_DAYS} days).`, { title: 'Publish to parents?', confirmLabel: 'Publish' });
-            if (ok) togglePublish();
+            if (album.published) { if (await askConfirm('Parents won’t see this album until you publish it again.', { title: 'Hide from parents?', confirmLabel: 'Hide' })) hide(); }
+            else setPublishing({ email: true, remind: true });
           }}>
             {album.published ? <><EyeOff size={14} /> Hide from parents</> : <><Eye size={14} /> Publish to parents</>}
           </button>
@@ -298,6 +329,58 @@ function AlbumDetail({ album, photos, events, today, onBack, onEdit, reload, onD
         </div>
       </div>
       {album.note && <p style={{ fontSize: 13.5, color: 'var(--dp-ink-soft)', margin: '-6px 0 12px' }}>Note for parents: {album.note}</p>}
+      {album.published && (() => {
+        const fam = families || [];
+        const byFam = Object.fromEntries(views.map((v) => [v.customer_id, v]));
+        const opened = fam.filter((f) => byFam[f.customer_id]).length;
+        const dl = fam.filter((f) => byFam[f.customer_id]?.downloaded_at).length;
+        const rows = [...fam].sort((x, y) => (byFam[y.customer_id]?.downloaded_at ? 2 : byFam[y.customer_id] ? 1 : 0) - (byFam[x.customer_id]?.downloaded_at ? 2 : byFam[x.customer_id] ? 1 : 0) || String(x.name).localeCompare(String(y.name)));
+        return (
+          <div data-testid="album-views" style={{ ...styles.card, padding: '12px 16px', marginBottom: 14 }}>
+            <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 14 }}><Eye size={14} style={{ verticalAlign: -2 }} /> Opened by <b>{opened}</b> of {fam.length} families</span>
+              <span style={{ fontSize: 14 }}><Download size={14} style={{ verticalAlign: -2 }} /> Downloaded by <b>{dl}</b></span>
+              <span style={{ fontSize: 12.5, color: 'var(--dp-ink-faint)' }}>
+                {album.announced_at ? `Emailed ${new Date(album.announced_at).toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })}` : 'Not emailed'}
+                {' · '}
+                {album.reminded_at ? `Reminder sent ${new Date(album.reminded_at).toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })}` : album.remind ? `Reminder ${fmtDay(addDaysISO(album.expires_on, -3))} to families who haven't downloaded` : 'No reminder'}
+              </span>
+              <label style={{ fontSize: 12.5, display: 'flex', gap: 5, alignItems: 'center', color: 'var(--dp-ink-soft)' }}>
+                <input type="checkbox" checked={album.remind !== false} disabled={!!album.reminded_at} onChange={async (e) => { await supabase.from('photo_albums').update({ remind: e.target.checked }).eq('id', album.id); reload(); }} /> Send reminder
+              </label>
+              <button className="dp-btn" style={{ padding: '3px 10px', fontSize: 12.5, marginLeft: 'auto' }} onClick={() => setShowWho(!showWho)}>{showWho ? 'Hide list' : 'Who opened'}</button>
+            </div>
+            {showWho && (
+              <div style={{ marginTop: 10, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: '4px 16px', fontSize: 13 }}>
+                {rows.map((f) => {
+                  const v = byFam[f.customer_id];
+                  return (
+                    <div key={f.customer_id} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, borderBottom: '1px solid var(--dp-line)', padding: '3px 0' }}>
+                      <span>{f.name}</span>
+                      <span style={{ color: v?.downloaded_at ? 'var(--dp-success)' : v ? 'var(--dp-ink-soft)' : 'var(--dp-ink-faint)', whiteSpace: 'nowrap' }}>{v?.downloaded_at ? 'Downloaded' : v ? 'Opened' : 'Not yet'}</span>
+                    </div>
+                  );
+                })}
+                {!rows.length && <span style={{ color: 'var(--dp-ink-faint)' }}>No families have a portal login yet.</span>}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+      {publishing && (
+        <Modal title={album.published ? 'Email parents' : 'Publish to parents'} maxWidth={460} onClose={() => !publishing.busy && setPublishing(null)}
+          footer={<><button className="dp-btn" disabled={publishing.busy} onClick={() => setPublishing(null)}>Cancel</button><button className="dp-btn dp-btn-primary" disabled={publishing.busy || (album.published && !publishing.email)} onClick={publish}>{publishing.busy ? 'Working…' : album.published ? 'Send email' : 'Publish'}</button></>}>
+          {!album.published && <p style={{ fontSize: 14, margin: '0 0 12px' }}>Logged-in parents will be able to see and download these {photos.length} photos until <b>{fmtDay(addDaysISO(today, KEEP_DAYS))}</b> ({KEEP_DAYS} days). Then the album is deleted.</p>}
+          <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 14, marginBottom: 10 }}>
+            <input type="checkbox" checked={publishing.email} onChange={(e) => setPublishing({ ...publishing, email: e.target.checked })} style={{ marginTop: 3 }} />
+            <span>Email parents now<div style={{ fontSize: 12.5, color: 'var(--dp-ink-soft)' }}>{families ? `${families.filter((f) => f.email).length} families with a portal login` : 'Loading families…'} — one email each, with a link to the Photos tab.</div></span>
+          </label>
+          <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 14 }}>
+            <input type="checkbox" checked={publishing.remind} onChange={(e) => setPublishing({ ...publishing, remind: e.target.checked })} style={{ marginTop: 3 }} />
+            <span>Remind 3 days before it's deleted<div style={{ fontSize: 12.5, color: 'var(--dp-ink-soft)' }}>Only to families who haven't downloaded yet.</div></span>
+          </label>
+        </Modal>
+      )}
       {msg && <p style={{ background: msg.startsWith('Could') || msg.includes('Not uploaded') ? 'var(--dp-warning-tint)' : 'var(--dp-success-tint)', color: msg.startsWith('Could') || msg.includes('Not uploaded') ? 'var(--dp-warning)' : 'var(--dp-success)', padding: '8px 12px', borderRadius: 6, fontSize: 13, margin: '0 0 12px' }}>{msg}</p>}
 
       <div style={{ ...styles.card, padding: 16, marginBottom: 14, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>

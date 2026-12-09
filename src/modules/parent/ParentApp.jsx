@@ -276,7 +276,15 @@ function ParentPortal({ onSignOut, preview }) {
   const narrow = useNarrow();
   const [d, setD] = useState(null);
   const [error, setError] = useState('');
-  const [tab, setTab] = useState('kids');
+  // Links in emails can open a tab directly (e.g. ?tab=photos).
+  const [tab, setTab] = useState(() => {
+    try {
+      const t = new URLSearchParams(window.location.search).get('tab');
+      return ['kids', 'billing', 'events', 'photos', 'calendar', 'contact'].includes(t) ? t : 'kids';
+    } catch {
+      return 'kids';
+    }
+  });
   const [modal, setModal] = useState(null);
   const [flash, setFlash] = useState('');
   const [albumCount, setAlbumCount] = useState(0); // published photo albums → Photos tab

@@ -6,6 +6,10 @@
 // POST { key }                       (pg_cron)
 // POST {} with the admin's login     (Photos page "Clean up now")
 // POST { album_id } with admin login (delete one album now, files included)
+//
+// The daily run also emails a reminder 3 days before an album is deleted, to
+// families with a portal login who haven't downloaded from it yet (if the
+// album's "remind" is on). Same wording as src/lib/photos.js photoEmail().
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4';
 
 const URL_ = Deno.env.get('SUPABASE_URL')!;
@@ -24,6 +28,52 @@ async function callerIsAdmin(req: Request) {
   const caller = createClient(URL_, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: auth } }, auth: { persistSession: false } });
   const { data } = await caller.rpc('is_admin');
   return data === true;
+}
+
+const PHOTOS_LINK = 'https://teamhankook.canadataekwondo.org/?tab=photos';
+const longDay = (iso: string) => new Date(iso + 'T00:00:00').toLocaleDateString('en-CA', { weekday: 'long', month: 'long', day: 'numeric' });
+function reminderEmail(album: { title: string; expires_on: string }, familyName: string) {
+  return {
+    subject: `Reminder: ${album.title} photos will be deleted on ${longDay(album.expires_on)}`,
+    message: `Hello ${familyName || 'there'},\n\nThe ${album.title} photo album in the parent portal will be deleted on ${longDay(album.expires_on)}. If you'd like to keep any photos, please download them before then (the Photos tab has a "Download all" button):\n${PHOTOS_LINK}\n\nBest Regards,\nMaster Daisy`,
+  };
+}
+
+const addDays = (iso: string, n: number) => {
+  const d = new Date(iso + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+
+async function sendReminders(today: string) {
+  const { data: albums } = await admin.from('photo_albums').select('*')
+    .eq('published', true).eq('remind', true).is('reminded_at', null)
+    .gte('expires_on', today).lte('expires_on', addDays(today, 3));
+  if (!albums?.length) return 0;
+  const { data: profs } = await admin.from('profiles').select('customer_id').eq('role', 'parent').not('customer_id', 'is', null);
+  const famIds = [...new Set((profs || []).map((p) => p.customer_id))];
+  const { data: fams } = famIds.length ? await admin.from('customers').select('id, name, email').in('id', famIds) : { data: [] };
+  let sent = 0;
+  for (const a of albums) {
+    const { data: views } = await admin.from('photo_album_views').select('customer_id, downloaded_at').eq('album_id', a.id);
+    const done = new Set((views || []).filter((v) => v.downloaded_at).map((v) => v.customer_id));
+    const to = (fams || []).filter((f) => !done.has(f.id) && String(f.email || '').trim());
+    // Mark first so a retry can never send twice.
+    await admin.from('photo_albums').update({ reminded_at: new Date().toISOString() }).eq('id', a.id);
+    if (!to.length) continue;
+    const first = reminderEmail(a, '');
+    const { data: b, error } = await admin.from('email_broadcasts')
+      .insert({ subject: first.subject, message: first.message, audience: 'Photo album (reminder): families who haven\'t downloaded', recipient_count: to.length })
+      .select().single();
+    if (error) throw new Error(error.message);
+    const rows = to.map((f) => ({ type: 'broadcast', broadcast_id: b.id, recipient_email: f.email, payload: reminderEmail(a, f.name) }));
+    for (let i = 0; i < rows.length; i += 50) {
+      const { error: e2 } = await admin.from('email_queue').insert(rows.slice(i, i + 50));
+      if (e2) throw new Error(e2.message);
+    }
+    sent += rows.length;
+  }
+  return sent;
 }
 
 async function removeAlbums(ids: string[]) {
@@ -63,10 +113,11 @@ Deno.serve(async (req) => {
       return json({ ok: true, albums: 1, files });
     }
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Edmonton' });
+    const reminders = await sendReminders(today);
     const { data: expired } = await admin.from('photo_albums').select('id').lt('expires_on', today);
     const ids = (expired || []).map((a) => a.id);
     const files = ids.length ? await removeAlbums(ids) : 0;
-    return json({ ok: true, albums: ids.length, files });
+    return json({ ok: true, albums: ids.length, files, reminders });
   } catch (e) {
     console.error(e);
     return json({ error: String((e as Error)?.message || e) }, 500);

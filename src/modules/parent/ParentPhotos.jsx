@@ -12,6 +12,9 @@ const btn = { display: 'inline-flex', alignItems: 'center', justifyContent: 'cen
 const primary = { ...btn, background: C.ink, borderColor: C.ink, color: '#fff' };
 const fday = (iso) => new Date(iso + 'T00:00:00').toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric' });
 
+// Tell the dojang this family opened / downloaded an album (ignored in the admin preview).
+const seen = (albumId, download = false) => supabase.rpc('photo_album_seen', { p_album: albumId, p_download: download }).then(() => {}, () => {});
+
 // Albums parents can see right now (the database also enforces this).
 export async function loadOpenAlbums() {
   const today = todayISO();
@@ -47,6 +50,7 @@ export default function ParentPhotos() {
   const list = album ? photos[album.id] || [] : [];
   useEffect(() => {
     if (!album) return;
+    seen(album.id);
     const need = list.map((p) => p.thumb_path).filter((p) => !urls[p]);
     if (need.length) signedUrls(need).then((m) => setUrls((u) => ({ ...u, ...m })));
   }, [openId]);
@@ -97,6 +101,7 @@ export default function ParentPhotos() {
         setZip({ done: i + 1, total: list.length });
       }
       downloadBlob(await makeZip(files), `${title}.zip`);
+      seen(album.id, true);
       setZip(null);
     } catch {
       setZip({ error: 'The download stopped — please check your connection and try again.' });
@@ -162,7 +167,7 @@ export default function ParentPhotos() {
             <button style={btn} disabled={view === 0} aria-label="Previous" onClick={() => go(-1)}><ChevronLeft size={20} /></button>
             <span style={{ color: '#fff', fontSize: 14, minWidth: 60, textAlign: 'center' }}>{view + 1} / {list.length}</span>
             <button style={btn} disabled={view === list.length - 1} aria-label="Next" onClick={() => go(1)}><ChevronRight size={20} /></button>
-            <button style={{ ...btn, fontWeight: 700 }} disabled={!urls[cur.path]} onClick={() => savePhoto(urls[cur.path], `${safeFileName(album.title)} ${String(view + 1).padStart(3, '0')}.jpg`)}><Download size={18} /> Save</button>
+            <button style={{ ...btn, fontWeight: 700 }} disabled={!urls[cur.path]} onClick={() => { seen(album.id, true); savePhoto(urls[cur.path], `${safeFileName(album.title)} ${String(view + 1).padStart(3, '0')}.jpg`); }}><Download size={18} /> Save</button>
             <button style={btn} aria-label="Close" onClick={() => setView(-1)}><X size={20} /></button>
           </div>
         </div>

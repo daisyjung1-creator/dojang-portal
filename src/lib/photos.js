@@ -170,3 +170,40 @@ export async function savePhoto(url, name) {
 }
 
 export const daysLeft = (expiresOn, today) => Math.round((new Date(expiresOn + 'T00:00:00') - new Date(today + 'T00:00:00')) / 864e5);
+
+// ── Emails to parents (same wording as supabase/functions/photo-cleanup) ──
+const longDay = (iso) => new Date(iso + 'T00:00:00').toLocaleDateString('en-CA', { weekday: 'long', month: 'long', day: 'numeric' });
+export function photoEmail(kind, album, familyName, link) {
+  const hello = `Hello ${familyName || 'there'},`;
+  const sign = 'Best Regards,\nMaster Daisy';
+  if (kind === 'reminder') {
+    return {
+      subject: `Reminder: ${album.title} photos will be deleted on ${longDay(album.expires_on)}`,
+      message: `${hello}\n\nThe ${album.title} photo album in the parent portal will be deleted on ${longDay(album.expires_on)}. If you'd like to keep any photos, please download them before then (the Photos tab has a "Download all" button):\n${link}\n\n${sign}`,
+    };
+  }
+  return {
+    subject: `Photos from ${album.title} are ready`,
+    message: `${hello}\n\nPhotos from ${album.title} are now in the parent portal. Open the Photos tab to view and download them:\n${link}\n\nThe album will be available until ${longDay(album.expires_on)}, then it will be deleted — please download any photos you'd like to keep.\n\nThese photos are for your family. Please don't post photos of other children online.\n\n${sign}`,
+  };
+}
+
+// Queue one email per family (shows in Email → history like a group email).
+export async function queuePhotoEmails(kind, album, families, link) {
+  const list = families.filter((f) => String(f.email || '').trim());
+  if (!list.length) return 0;
+  const first = photoEmail(kind, album, '', link);
+  const { data: b, error } = await supabase.from('email_broadcasts')
+    .insert({ subject: first.subject, message: first.message, audience: `Photo album (${kind === 'reminder' ? 'reminder' : 'new photos'}): families with a portal login`, recipient_count: list.length })
+    .select().single();
+  if (error) throw error;
+  const rows = list.map((f) => {
+    const m = photoEmail(kind, album, f.name, link);
+    return { type: 'broadcast', broadcast_id: b.id, recipient_email: f.email, payload: { subject: m.subject, message: m.message } };
+  });
+  for (let i = 0; i < rows.length; i += 50) {
+    const { error: e2 } = await supabase.from('email_queue').insert(rows.slice(i, i + 50));
+    if (e2) throw e2;
+  }
+  return rows.length;
+}
