@@ -1,6 +1,6 @@
 import StudentFlags from '../../components/StudentFlags';
 import React, { useEffect, useMemo, useState } from 'react';
-import { CircleCheck, CircleX, CalendarClock, CalendarX, BarChart3, Mail, Plus, Trash2, Check, Plane, Copy, User, AlertTriangle, Phone } from 'lucide-react';
+import { CircleCheck, CircleX, CalendarClock, CalendarX, BarChart3, Mail, Plus, Trash2, Check, Plane, Copy, User, AlertTriangle, Phone, Search } from 'lucide-react';
 import { supabase } from '../../supabaseClient';
 import { styles } from '../../lib/uiStyles';
 import { MAKEUP_STATUSES } from '../../lib/constants';
@@ -47,6 +47,7 @@ export default function AttendancePage() {
   }, []);
   const [checkinDate, setCheckinDate] = useState(todayISO());
   const [checkinClass, setCheckinClass] = useState('all');
+  const [checkinSearch, setCheckinSearch] = useState('');
   const [sortBy, setSortBy] = useState('class');
   const [historyStudentId, setHistoryStudentId] = useState(deepLink?.view === 'history' ? deepLink.id : '');
   const [statsFor, setStatsFor] = useState(null);
@@ -380,23 +381,43 @@ export default function AttendancePage() {
   }
 
   // ── Lists ─────────────────────────────────────────────────────────────
+  // Classes that actually meet on the chosen date (from Class Schedule), minus
+  // any closed/cancelled that day. Empty schedule → don't filter (old behaviour).
+  const checkinDow = new Date(checkinDate + 'T00:00:00').getDay();
+  const dayClasses = useMemo(() => {
+    const active = schedule.filter((c) => c.active !== false);
+    if (!active.length) return null;
+    const offAll = cancellations.some((c) => c.date === checkinDate && !c.class_name);
+    if (offAll) return new Set();
+    const offCls = new Set(cancellations.filter((c) => c.date === checkinDate && c.class_name).map((c) => c.class_name));
+    return new Set(active.filter((c) => c.weekday === checkinDow && !offCls.has(c.class_name)).map((c) => c.class_name));
+  }, [schedule, cancellations, checkinDate, checkinDow]);
+  const dayClassList = dayClasses ? classes.filter((c) => dayClasses.has(c)) : classes;
+  const nameQ = checkinSearch.trim().toLowerCase();
+  const nameHit = (st) => !nameQ || String(st?.name || '').toLowerCase().includes(nameQ);
+
   const checkinList = useMemo(() => {
     // Students on hold (휴관) that day aren't expected.
-    const list = students.filter((s) => !(s.hold_until && checkinDate <= s.hold_until && checkinDate >= (s.hold_from || checkinDate))).flatMap((s) => {
+    const list = students.filter((s) => !(s.hold_until && checkinDate <= s.hold_until && checkinDate >= (s.hold_from || checkinDate))).filter(nameHit).flatMap((s) => {
       const cls = splitClasses(s.class_name);
-      return (cls.length ? cls : ['Unassigned']).filter((c) => checkinClass === 'all' || c === checkinClass).map((c) => ({ ...s, _class: c }));
+      return (cls.length ? cls : dayClasses ? [] : ['Unassigned'])
+        // only classes that meet that day, and only on the days this student comes
+        .filter((c) => !dayClasses || (dayClasses.has(c) && comesOn(s, checkinDow, c)))
+        .filter((c) => checkinClass === 'all' || c === checkinClass)
+        .map((c) => ({ ...s, _class: c }));
     });
     return list.sort((a, b) => {
       if (sortBy === 'class' && a._class !== b._class) return classOrder(a._class) - classOrder(b._class) || a._class.localeCompare(b._class);
       return a.name.localeCompare(b.name) || classOrder(a._class) - classOrder(b._class);
     });
-  }, [students, checkinClass, sortBy, checkinDate]);
+  }, [students, checkinClass, sortBy, checkinDate, dayClasses, checkinDow, nameQ]);
 
   const makeupGuests = makeupRecords.filter(
     (m) =>
       (m.status === 'reserved' || m.status === 'completed') &&
       m.reservation_date === checkinDate &&
       (checkinClass === 'all' || m.reservation_class_name === checkinClass) &&
+      nameHit(studentMap[m.student_id]) &&
       !checkinList.some((s) => s.id === m.student_id && s._class === m.reservation_class_name)
   );
 
@@ -406,6 +427,7 @@ export default function AttendancePage() {
       a.date === checkinDate &&
       a.class_name !== 'Private' &&
       (checkinClass === 'all' || a.class_name === checkinClass) &&
+      nameHit(studentMap[a.student_id]) &&
       !checkinList.some((s) => s.id === a.student_id && s._class === a.class_name) &&
       !makeupGuests.some((m) => m.student_id === a.student_id && m.reservation_class_name === a.class_name)
   );
@@ -570,9 +592,14 @@ export default function AttendancePage() {
           <div style={{ ...styles.filterBar, alignItems: 'center' }}>
             <input type="date" className="dp-input" value={checkinDate} onChange={(e) => setCheckinDate(e.target.value)} />
             <select className="dp-select" value={checkinClass} onChange={(e) => setCheckinClass(e.target.value)}>
-              <option value="all">All Classes</option>
-              {classes.map((c) => <option key={c} value={c}>{c}</option>)}
+              <option value="all">{dayClasses ? `All classes that day (${dayClassList.length})` : 'All Classes'}</option>
+              {dayClassList.map((c) => <option key={c} value={c}>{c}</option>)}
+              {checkinClass !== 'all' && !dayClassList.includes(checkinClass) && <option value={checkinClass}>{checkinClass} (not on this day)</option>}
             </select>
+            <div style={{ position: 'relative' }}>
+              <Search size={14} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--dp-ink-faint)' }} />
+              <input className="dp-input" type="search" placeholder="Search name" value={checkinSearch} onChange={(e) => setCheckinSearch(e.target.value)} style={{ paddingLeft: 30, width: 170 }} />
+            </div>
             <span style={{ fontSize: 13, color: 'var(--dp-ink-soft)', marginLeft: 8 }}>Sort by</span>
             <select className="dp-select" value={sortBy} onChange={(e) => setSortBy(e.target.value)}>
               <option value="class">Class</option>
@@ -613,8 +640,12 @@ export default function AttendancePage() {
             );
           })()}
           <div style={styles.card}>
-            {checkinList.length === 0 && makeupGuests.length === 0 ? (
-              <p style={{ padding: 20, color: 'var(--dp-ink-soft)', fontSize: 14 }}>No matching students.</p>
+            {checkinList.length === 0 && makeupGuests.length === 0 && dropIns.length === 0 ? (
+              <p style={{ padding: 20, color: 'var(--dp-ink-soft)', fontSize: 14 }}>
+                {nameQ ? `No one named “${checkinSearch.trim()}” has a class on this day. Use “Makeup / drop-in” to add them to a class.`
+                  : dayClasses && dayClasses.size === 0 ? `No classes on ${new Date(checkinDate + 'T00:00:00').toLocaleDateString('en-CA', { weekday: 'long', month: 'short', day: 'numeric' })}.`
+                  : 'No matching students.'}
+              </p>
             ) : (
               <table className={`dp-table dp-att-table${sortBy === 'class' && checkinClass === 'all' ? ' dp-att-grouped' : ''}`}>
                 <thead>
