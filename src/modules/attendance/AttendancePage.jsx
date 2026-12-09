@@ -48,6 +48,7 @@ export default function AttendancePage() {
   const [checkinDate, setCheckinDate] = useState(todayISO());
   const [checkinClass, setCheckinClass] = useState('all');
   const [checkinSearch, setCheckinSearch] = useState('');
+  const [otherPick, setOtherPick] = useState({}); // student id -> class picked for a makeup / drop-in
   const [sortBy, setSortBy] = useState('class');
   const [historyStudentId, setHistoryStudentId] = useState(deepLink?.view === 'history' ? deepLink.id : '');
   const [statsFor, setStatsFor] = useState(null);
@@ -432,6 +433,22 @@ export default function AttendancePage() {
       !makeupGuests.some((m) => m.student_id === a.student_id && m.reservation_class_name === a.class_name)
   );
 
+  // Searched students who have no class on this day (makeup / drop-in candidates).
+  const openMakeups = (sid) => makeupRecords
+    .filter((m) => m.student_id === sid && ['pending', 'reserved'].includes(m.status) && m.absence_date !== checkinDate && m.expiration_date >= checkinDate)
+    .sort((a, b) => (a.absence_date < b.absence_date ? -1 : 1));
+  const otherMatches = nameQ
+    ? students.filter((st) => nameHit(st)
+        && !checkinList.some((x) => x.id === st.id)
+        && !dropIns.some((a) => a.student_id === st.id)
+        && !makeupGuests.some((m) => m.student_id === st.id)).slice(0, 8)
+    : [];
+  const pickClassFor = (st) => {
+    if (otherPick[st.id]) return otherPick[st.id];
+    const mine = splitClasses(st.class_name);
+    return dayClassList.find((c) => mine.includes(c)) || dayClassList[0] || classes[0] || '';
+  };
+
   // Not in class for a week, or absent a lot lately (see attendanceStats.js).
   const alerts = useMemo(
     () => absenceAlerts(students, recordsBy, { schedule, cancellations, today: todayISO(), start: trackingStart(attendance) }),
@@ -612,7 +629,7 @@ export default function AttendancePage() {
             <button className="dp-btn" onClick={() => setAbsenceModal({ student_id: '', from: checkinDate, to: checkinDate, kind: 'excused', note: '', skip: {}, msg: '' })}>
               <CalendarClock size={14} /> Report absence ahead
             </button>
-            <button className="dp-btn" onClick={() => setWalkInModal({ student_id: '', class_name: checkinClass !== 'all' ? checkinClass : classes[0] || '', msg: '' })}>
+            <button className="dp-btn" onClick={() => setWalkInModal({ student_id: '', class_name: checkinClass !== 'all' ? checkinClass : dayClassList[0] || classes[0] || '', msg: '' })}>
               <Plus size={14} /> Makeup / drop-in
             </button>
           </div>
@@ -640,9 +657,9 @@ export default function AttendancePage() {
             );
           })()}
           <div style={styles.card}>
-            {checkinList.length === 0 && makeupGuests.length === 0 && dropIns.length === 0 ? (
+            {checkinList.length === 0 && makeupGuests.length === 0 && dropIns.length === 0 ? (otherMatches.length > 0 ? null :
               <p style={{ padding: 20, color: 'var(--dp-ink-soft)', fontSize: 14 }}>
-                {nameQ ? `No one named “${checkinSearch.trim()}” has a class on this day. Use “Makeup / drop-in” to add them to a class.`
+                {nameQ ? `No student named “${checkinSearch.trim()}”.`
                   : dayClasses && dayClasses.size === 0 ? `No classes on ${new Date(checkinDate + 'T00:00:00').toLocaleDateString('en-CA', { weekday: 'long', month: 'short', day: 'numeric' })}.`
                   : 'No matching students.'}
               </p>
@@ -766,6 +783,36 @@ export default function AttendancePage() {
                   })}
                 </tbody>
               </table>
+            )}
+            {otherMatches.length > 0 && (
+              <div data-testid="other-students" style={{ borderTop: checkinList.length || makeupGuests.length || dropIns.length ? '1px solid var(--dp-line)' : 'none', padding: '12px 14px' }}>
+                <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--dp-warning)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 4 }}>No class this day — add as makeup / drop-in</div>
+                <div style={{ fontSize: 12.5, color: 'var(--dp-ink-faint)', marginBottom: 8 }}>Pick the class they came to and check them in. An open makeup is used automatically (oldest first); without one it counts as an extra class.</div>
+                {otherMatches.map((st) => {
+                  const open = openMakeups(st.id);
+                  const cls = pickClassFor(st);
+                  return (
+                    <div key={st.id} className="dp-row" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '8px 0', borderTop: '1px solid var(--dp-line)' }}>
+                      <div style={{ flex: 1, minWidth: 200 }}>
+                        <div style={{ fontWeight: 500 }}>{st.name} <StudentFlags s={st} style={{ marginLeft: 4 }} /></div>
+                        <div style={{ fontSize: 12.5, color: 'var(--dp-ink-soft)' }}>
+                          {st.class_name || 'No class'}
+                          {' · '}
+                          {open.length
+                            ? <span style={{ color: 'var(--dp-success)' }}>{open.length} open makeup{open.length === 1 ? '' : 's'} (missed {formatDate(open[0].absence_date)}, use by {formatDate(open[0].expiration_date)})</span>
+                            : <span>no open makeup — extra class</span>}
+                        </div>
+                      </div>
+                      <select className="dp-select" value={cls} onChange={(e) => setOtherPick((p) => ({ ...p, [st.id]: e.target.value }))}>
+                        {(dayClassList.length ? dayClassList : classes).map((c) => <option key={c} value={c}>{c}</option>)}
+                      </select>
+                      <button className="dp-btn dp-btn-primary" disabled={!cls} onClick={async () => { await walkIn(st.id, checkinDate, cls); }}>
+                        <Check size={14} /> {open.length ? 'Check in (makeup)' : 'Check in (extra)'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
             )}
           </div>
           <p style={{ fontSize: 12, color: 'var(--dp-ink-faint)', marginTop: 8 }}>
@@ -1301,7 +1348,7 @@ export default function AttendancePage() {
           </Field>
           <Field label="Class they came to">
             <select className="dp-select" style={{ width: '100%' }} value={walkInModal.class_name} onChange={(e) => setWalkInModal({ ...walkInModal, class_name: e.target.value })}>
-              {allClassNames(students).map((c) => <option key={c} value={c}>{c}</option>)}
+              {(dayClassList.length ? dayClassList : allClassNames(students)).map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
           </Field>
           {walkInModal.student_id && (() => {
