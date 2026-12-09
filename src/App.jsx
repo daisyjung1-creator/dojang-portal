@@ -31,10 +31,11 @@ import PayPage from './modules/join/PayPage';
 import CardPage from './modules/join/CardPage';
 import ParentApp from './modules/parent/ParentApp';
 import EventsPage from './modules/events/EventsPage';
+import PhotosPage from './modules/photos/PhotosPage';
 import StaffClockPage from './modules/staffclock/StaffClockPage';
 import { isParentHost } from './lib/parentPortal';
 
-const TABS = ['home', 'today', 'tapes', 'students', 'events', 'leads', 'tryouts', 'register', 'attendance', 'testing', 'billing', 'subsidy', 'email', 'invoices', 'payments', 'customers', 'reports', 'payroll', 'inventory', 'invoice-settings', 'staff-logins', 'clock', 'hp'];
+const TABS = ['home', 'today', 'tapes', 'students', 'events', 'photos', 'leads', 'tryouts', 'register', 'attendance', 'testing', 'billing', 'subsidy', 'email', 'invoices', 'payments', 'customers', 'reports', 'payroll', 'inventory', 'invoice-settings', 'staff-logins', 'clock', 'hp'];
 const tabFromHash = () => {
   // #students/<id> = a student's page inside the Students tab.
   const t = decodeURIComponent(window.location.hash.slice(1)).split('/')[0];
@@ -89,7 +90,7 @@ export default function App() {
 
   // A staff account landing on an admin-only tab (e.g. via a stale link) gets
   // bounced to a page it actually has access to.
-  const adminOnlyTabs = ['home', 'students', 'events', 'email', 'leads', 'register', 'testing', 'hp', 'billing', 'subsidy', 'invoices', 'payments', 'customers', 'reports', 'payroll', 'inventory', 'invoice-settings', 'staff-logins'];
+  const adminOnlyTabs = ['home', 'students', 'events', 'photos', 'email', 'leads', 'register', 'testing', 'hp', 'billing', 'subsidy', 'invoices', 'payments', 'customers', 'reports', 'payroll', 'inventory', 'invoice-settings', 'staff-logins'];
   const startTab = activeTab || (isAdmin ? 'home' : 'today');
   const effectiveTab = !isAdmin && adminOnlyTabs.includes(startTab) ? 'today' : isAdmin && startTab === 'today' ? 'home' : isAdmin && startTab === 'tapes' ? 'testing' : startTab;
 
@@ -107,6 +108,7 @@ export default function App() {
         {isAdmin && effectiveTab === 'register' && <RegisterPage />}
         {isAdmin && effectiveTab === 'testing' && <TestingPage />}
         {isAdmin && effectiveTab === 'events' && <EventsPage setActiveTab={setActiveTab} />}
+        {isAdmin && effectiveTab === 'photos' && <PhotosPage />}
         {!isAdmin && effectiveTab === 'tapes' && <ProgressOverview isAdmin={false} />}
         {isAdmin && effectiveTab === 'hp' && <HpPlansPage />}
         {(isAdmin || role === 'staff') && effectiveTab === 'clock' && <StaffClockPage />}

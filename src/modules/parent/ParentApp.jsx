@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { isFamilyPriced, eventPriceLabel, eventCharge } from '../../lib/eventPricing';
-import { LogOut, CalendarX, Users, Ticket, Receipt, FileText, CalendarDays, Mail, Check, Printer, X, Eye, EyeOff, ChevronLeft, ChevronRight, Award, Download, CircleCheck } from 'lucide-react';
+import { LogOut, CalendarX, Users, Ticket, Receipt, FileText, CalendarDays, Mail, Check, Printer, X, Eye, EyeOff, ChevronLeft, ChevronRight, Award, Download, CircleCheck, Image as ImageIcon } from 'lucide-react';
 import logo from '../../assets/logo.png';
 import { supabase } from '../../supabaseClient';
 import { useAuth, IDLE_FLAG, touch } from '../../auth/AuthContext';
@@ -17,6 +17,7 @@ import { money } from '../../lib/invoiceUtils';
 import { holidaysBetween } from '../../lib/holidays';
 import { FormQuestions, SignaturePad, checkAnswers, sharedSummary, sharedDuplicates } from '../../components/EventFormFields';
 import ClassChip from '../../components/ClassChip';
+import ParentPhotos, { loadOpenAlbums } from './ParentPhotos';
 import { PARENT_ORIGIN, ADMIN_ORIGIN, isParentHost } from '../../lib/parentPortal';
 
 // Parent portal (/parent). Parents sign in with the email the dojang has on
@@ -278,6 +279,8 @@ function ParentPortal({ onSignOut, preview }) {
   const [tab, setTab] = useState('kids');
   const [modal, setModal] = useState(null);
   const [flash, setFlash] = useState('');
+  const [albumCount, setAlbumCount] = useState(0); // published photo albums → Photos tab
+  useEffect(() => { loadOpenAlbums().then((l) => setAlbumCount(l.length)).catch(() => {}); }, []);
 
   // Shared form answers (e.g. potluck dishes) for upcoming events that have any.
   async function loadShared(events) {
@@ -373,6 +376,7 @@ function ParentPortal({ onSignOut, preview }) {
     ['kids', narrow ? 'Children' : 'My children', Users],
     ['billing', 'Billing', FileText],
     ['events', 'Events', Ticket],
+    ...(albumCount > 0 ? [['photos', 'Photos', ImageIcon]] : []),
     ['calendar', 'Calendar', CalendarDays],
     ['contact', 'Contact', Mail],
   ];
@@ -412,6 +416,7 @@ function ParentPortal({ onSignOut, preview }) {
       {tab === 'kids' && <Kids d={d} onAbsence={(s) => setModal({ kind: 'absence', student: s })} onTest={(s) => setModal({ kind: 'test', student: s })} />}
       {tab === 'billing' && <Billing d={d} open={open} onDoc={(m) => setModal(m)} />}
       {tab === 'events' && <Events d={d} onSignUp={(e, guestOnly) => setModal({ kind: 'signup', event: e, guestOnly })} />}
+      {tab === 'photos' && <ParentPhotos />}
       {tab === 'calendar' && <CalendarTab d={d} />}
       {tab === 'contact' && <Contact d={d} onSent={() => done('Thank you — your message was sent to the dojang. We will reply by email.')} />}
 
