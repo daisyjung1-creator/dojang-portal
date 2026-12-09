@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Download, X, Clock } from 'lucide-react';
 import { supabase } from '../../supabaseClient';
 import { todayISO } from '../../lib/billingDates';
@@ -53,9 +53,36 @@ export default function ParentPhotos() {
   const cur = view >= 0 ? list[view] : null;
   useEffect(() => {
     if (!cur) return;
-    const need = [cur.path, list[view + 1]?.path].filter((p) => p && !urls[p]);
+    const need = [cur.path, list[view + 1]?.path, list[view - 1]?.path].filter((p) => p && !urls[p]);
     if (need.length) signedUrls(need).then((m) => setUrls((u) => ({ ...u, ...m })));
   }, [cur?.id]);
+  const go = (step) => setView((v) => Math.min(list.length - 1, Math.max(0, v + step)));
+  // Swipe left / right on phones; arrow keys on a computer.
+  const touch = useRef(null);
+  const [drag, setDrag] = useState(0);
+  const onTouchStart = (e) => { const t = e.touches[0]; touch.current = { x: t.clientX, y: t.clientY, dx: 0 }; setDrag(0); };
+  const onTouchMove = (e) => {
+    if (!touch.current) return;
+    const t = e.touches[0];
+    const dx = t.clientX - touch.current.x;
+    if (Math.abs(dx) > Math.abs(t.clientY - touch.current.y)) { touch.current.dx = dx; setDrag(dx); }
+  };
+  const onTouchEnd = () => {
+    const dx = touch.current?.dx || 0;
+    if (Math.abs(dx) > 50) go(dx < 0 ? 1 : -1);
+    touch.current = null;
+    setDrag(0);
+  };
+  useEffect(() => {
+    if (!cur) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'ArrowRight') go(1);
+      else if (e.key === 'ArrowLeft') go(-1);
+      else if (e.key === 'Escape') setView(-1);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [cur?.id, list.length]);
 
   async function downloadAll() {
     const title = safeFileName(album.title, 'photos');
@@ -126,12 +153,15 @@ export default function ParentPhotos() {
       </div>
 
       {cur && (
-        <div role="dialog" aria-label={`Photo ${view + 1} of ${list.length}`} onClick={() => setView(-1)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.92)', zIndex: 300, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 12 }}>
-          <img src={urls[cur.path] || urls[cur.thumb_path]} alt="" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '100%', maxHeight: '78vh', borderRadius: 6 }} />
+        <div role="dialog" aria-label={`Photo ${view + 1} of ${list.length}`} onClick={() => { if (!drag) setView(-1); }}
+          onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} style={{ touchAction: 'pan-y', position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.92)', zIndex: 300, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 12 }}>
+          <img key={cur.id} src={urls[cur.path] || urls[cur.thumb_path]} alt="" draggable={false} onClick={(e) => e.stopPropagation()}
+            style={{ maxWidth: '100%', maxHeight: '78vh', borderRadius: 6, transform: `translateX(${drag}px)`, transition: drag ? 'none' : 'transform 0.2s', userSelect: 'none' }} />
+          <div style={{ color: 'rgba(255,255,255,0.6)', fontSize: 12.5, marginTop: 8 }}>Swipe to see the next photo</div>
           <div onClick={(e) => e.stopPropagation()} style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 14, flexWrap: 'wrap', justifyContent: 'center' }}>
-            <button style={btn} disabled={view === 0} aria-label="Previous" onClick={() => setView(view - 1)}><ChevronLeft size={20} /></button>
+            <button style={btn} disabled={view === 0} aria-label="Previous" onClick={() => go(-1)}><ChevronLeft size={20} /></button>
             <span style={{ color: '#fff', fontSize: 14, minWidth: 60, textAlign: 'center' }}>{view + 1} / {list.length}</span>
-            <button style={btn} disabled={view === list.length - 1} aria-label="Next" onClick={() => setView(view + 1)}><ChevronRight size={20} /></button>
+            <button style={btn} disabled={view === list.length - 1} aria-label="Next" onClick={() => go(1)}><ChevronRight size={20} /></button>
             <button style={{ ...btn, fontWeight: 700 }} disabled={!urls[cur.path]} onClick={() => savePhoto(urls[cur.path], `${safeFileName(album.title)} ${String(view + 1).padStart(3, '0')}.jpg`)}><Download size={18} /> Save</button>
             <button style={btn} aria-label="Close" onClick={() => setView(-1)}><X size={20} /></button>
           </div>

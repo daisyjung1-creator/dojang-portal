@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, Upload, Trash2, Eye, EyeOff, ChevronLeft, Clock, X } from 'lucide-react';
+import { Plus, Upload, Trash2, Eye, EyeOff, ChevronLeft, ChevronRight, Clock, X } from 'lucide-react';
 import { supabase } from '../../supabaseClient';
 import { styles } from '../../lib/uiStyles';
 import { todayISO, addDaysISO } from '../../lib/billingDates';
@@ -250,10 +250,22 @@ function AlbumDetail({ album, photos, events, today, onBack, onEdit, reload, onD
     onDeleted(`Deleted “${album.title}” and its ${photos.length} photo${photos.length === 1 ? '' : 's'}.`);
   }
 
-  const viewing = view && photos.find((p) => p.id === view);
+  const vIdx = view ? photos.findIndex((p) => p.id === view) : -1;
+  const viewing = vIdx >= 0 ? photos[vIdx] : null;
   useEffect(() => {
-    if (viewing && !urls[viewing.path]) signedUrls([viewing.path]).then((m) => setUrls((u) => ({ ...u, ...m })));
+    if (!viewing) return;
+    const need = [viewing.path, photos[vIdx + 1]?.path, photos[vIdx - 1]?.path].filter((p) => p && !urls[p]);
+    if (need.length) signedUrls(need).then((m) => setUrls((u) => ({ ...u, ...m })));
   }, [viewing?.id]);
+  const go = (step) => { const i = Math.min(photos.length - 1, Math.max(0, vIdx + step)); if (photos[i]) setView(photos[i].id); };
+  const touch = useRef(null);
+  const [drag, setDrag] = useState(0);
+  useEffect(() => {
+    if (!viewing) return undefined;
+    const onKey = (e) => { if (e.key === 'ArrowRight') go(1); else if (e.key === 'ArrowLeft') go(-1); else if (e.key === 'Escape') setView(null); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [viewing?.id, photos.length]);
 
   return (
     <>
@@ -316,9 +328,17 @@ function AlbumDetail({ album, photos, events, today, onBack, onEdit, reload, onD
       )}
 
       {viewing && (
-        <div onClick={() => setView(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.85)', zIndex: 200, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-          <img src={urls[viewing.path] || urls[viewing.thumb_path]} alt="" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '100%', maxHeight: '80vh', borderRadius: 6 }} />
-          <div onClick={(e) => e.stopPropagation()} style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+        <div onClick={() => { if (!drag) setView(null); }}
+          onTouchStart={(e) => { touch.current = { x: e.touches[0].clientX, y: e.touches[0].clientY, dx: 0 }; setDrag(0); }}
+          onTouchMove={(e) => { if (!touch.current) return; const dx = e.touches[0].clientX - touch.current.x; if (Math.abs(dx) > Math.abs(e.touches[0].clientY - touch.current.y)) { touch.current.dx = dx; setDrag(dx); } }}
+          onTouchEnd={() => { const dx = touch.current?.dx || 0; if (Math.abs(dx) > 50) go(dx < 0 ? 1 : -1); touch.current = null; setDrag(0); }}
+          style={{ touchAction: 'pan-y', position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.85)', zIndex: 200, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+          <img key={viewing.id} src={urls[viewing.path] || urls[viewing.thumb_path]} alt="" draggable={false} onClick={(e) => e.stopPropagation()}
+            style={{ maxWidth: '100%', maxHeight: '80vh', borderRadius: 6, transform: `translateX(${drag}px)`, transition: drag ? 'none' : 'transform 0.2s', userSelect: 'none' }} />
+          <div onClick={(e) => e.stopPropagation()} style={{ display: 'flex', gap: 8, marginTop: 12, alignItems: 'center' }}>
+            <button className="dp-btn" disabled={vIdx === 0} aria-label="Previous" onClick={() => go(-1)}><ChevronLeft size={16} /></button>
+            <span style={{ color: '#fff', fontSize: 13, minWidth: 50, textAlign: 'center' }}>{vIdx + 1} / {photos.length}</span>
+            <button className="dp-btn" disabled={vIdx === photos.length - 1} aria-label="Next" onClick={() => go(1)}><ChevronRight size={16} /></button>
             <button className="dp-btn dp-btn-danger" onClick={() => deletePhoto(viewing)}><Trash2 size={14} /> Delete photo</button>
             <button className="dp-btn" onClick={() => setView(null)}><X size={14} /> Close</button>
           </div>
