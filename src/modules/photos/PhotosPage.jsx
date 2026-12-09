@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, Upload, Trash2, Eye, EyeOff, ChevronLeft, ChevronRight, Clock, X, Mail, Download } from 'lucide-react';
+import { Plus, Upload, Trash2, Eye, EyeOff, ChevronLeft, ChevronRight, Clock, X, Mail, Download, Users, Search } from 'lucide-react';
 import { supabase } from '../../supabaseClient';
 import { styles } from '../../lib/uiStyles';
 import { todayISO, addDaysISO } from '../../lib/billingDates';
@@ -118,6 +118,7 @@ export default function PhotosPage() {
                   <div style={{ fontSize: 12.5, color: 'var(--dp-ink-soft)', margin: '2px 0 6px' }}>{fmtDay(a.album_date)} · {list.length} photo{list.length === 1 ? '' : 's'} · {mb(size)}</div>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', fontSize: 12 }}>
                     <StatusTag published={a.published} />
+                    {a.audience === 'selected' && <span style={{ background: 'var(--dp-warning-tint)', color: 'var(--dp-warning)', borderRadius: 999, padding: '1px 8px', fontWeight: 600 }}>Picked families</span>}
                     <span style={{ color: left <= 3 ? 'var(--dp-danger)' : 'var(--dp-ink-faint)' }}><Clock size={12} style={{ verticalAlign: -2 }} /> deletes {fmtDay(a.expires_on)}{left >= 0 ? ` (${left} day${left === 1 ? '' : 's'})` : ''}</span>
                   </div>
                 </div>
@@ -187,11 +188,37 @@ function AlbumDetail({ album, photos, events, today, onBack, onEdit, reload, onD
   const [views, setViews] = useState([]);
   const [publishing, setPublishing] = useState(null); // { email, remind, busy }
   const [showWho, setShowWho] = useState(false);
+  const [picks, setPicks] = useState(null); // customer ids chosen for an "Only families I pick" album
+  const [audEdit, setAudEdit] = useState(null); // { audience, picks:Set, q, busy }
   const fileRef = useRef(null);
+  async function loadPicks() {
+    const { data } = await supabase.from('photo_album_families').select('customer_id').eq('album_id', album.id);
+    setPicks(new Set((data || []).map((r) => r.customer_id)));
+  }
   useEffect(() => {
     supabase.rpc('photo_portal_families').then(({ data }) => setFamilies(data || []));
     supabase.from('photo_album_views').select('*').eq('album_id', album.id).then(({ data }) => setViews(data || []));
+    loadPicks();
   }, [album.id]);
+  const selectedOnly = album.audience === 'selected';
+  // The families who can see this album (and get its emails).
+  const audience = (families || []).filter((f) => !selectedOnly || picks?.has(f.customer_id));
+
+  async function saveAudience() {
+    const f = audEdit;
+    if (f.audience === 'selected' && !f.picks.size) return setAudEdit({ ...f, msg: 'Pick at least one family.' });
+    setAudEdit({ ...f, busy: true });
+    const { error } = await supabase.from('photo_albums').update({ audience: f.audience }).eq('id', album.id);
+    if (!error) {
+      await supabase.from('photo_album_families').delete().eq('album_id', album.id);
+      if (f.audience === 'selected') await supabase.from('photo_album_families').insert([...f.picks].map((id) => ({ album_id: album.id, customer_id: id })));
+    }
+    if (error) return setAudEdit({ ...f, busy: false, msg: error.message });
+    setAudEdit(null);
+    await loadPicks();
+    setMsg(f.audience === 'selected' ? `Only ${f.picks.size} famil${f.picks.size === 1 ? 'y' : 'ies'} can see this album.` : 'Every family with a portal login can see this album.');
+    reload();
+  }
   const size = photos.reduce((t, p) => t + Number(p.bytes || 0) + Number(p.thumb_bytes || 0), 0);
   const left = daysLeft(album.expires_on, today);
   const ev = events.find((e) => e.id === album.event_id);
@@ -248,7 +275,7 @@ function AlbumDetail({ album, photos, events, today, onBack, onEdit, reload, onD
     let sent = 0;
     if (f.email) {
       try {
-        sent = await queuePhotoEmails('new', { ...album, ...patch }, families || [], PHOTOS_LINK);
+        sent = await queuePhotoEmails('new', { ...album, ...patch }, audience, PHOTOS_LINK);
         await supabase.from('photo_albums').update({ announced_at: new Date().toISOString() }).eq('id', album.id);
       } catch (e) {
         setPublishing(null);
@@ -319,7 +346,7 @@ function AlbumDetail({ album, photos, events, today, onBack, onEdit, reload, onD
           <button className="dp-btn" onClick={onEdit}>Edit</button>
           <button className="dp-btn" onClick={keepLonger} title={`Keep ${KEEP_DAYS} days from today`}><Clock size={14} /> Keep {KEEP_DAYS} more days</button>
           {album.published && !album.announced_at && <button className="dp-btn" onClick={() => setPublishing({ email: true, remind: album.remind !== false })}><Mail size={14} /> Email parents</button>}
-          <button className={album.published ? 'dp-btn' : 'dp-btn dp-btn-primary'} disabled={!album.published && !photos.length} onClick={async () => {
+          <button className={album.published ? 'dp-btn' : 'dp-btn dp-btn-primary'} disabled={!album.published && (!photos.length || (selectedOnly && !picks?.size))} title={selectedOnly && !picks?.size ? 'Pick the families first' : undefined} onClick={async () => {
             if (album.published) { if (await askConfirm('Parents won’t see this album until you publish it again.', { title: 'Hide from parents?', confirmLabel: 'Hide' })) hide(); }
             else setPublishing({ email: true, remind: true });
           }}>
@@ -329,8 +356,55 @@ function AlbumDetail({ album, photos, events, today, onBack, onEdit, reload, onD
         </div>
       </div>
       {album.note && <p style={{ fontSize: 13.5, color: 'var(--dp-ink-soft)', margin: '-6px 0 12px' }}>Note for parents: {album.note}</p>}
+      <div data-testid="album-audience" style={{ ...styles.card, padding: '10px 16px', marginBottom: 14, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <Users size={16} color="var(--dp-ink-soft)" />
+        <span style={{ fontSize: 14, flex: 1, minWidth: 220 }}>
+          <b>Who can see it:</b>{' '}
+          {selectedOnly
+            ? (picks?.size ? <>Only {picks.size} famil{picks.size === 1 ? 'y' : 'ies'} — {(families || []).filter((f) => picks.has(f.customer_id)).map((f) => f.name).join(', ')}</> : <span style={{ color: 'var(--dp-danger)' }}>Only families you pick — none picked yet</span>)
+            : <>All families with a portal login{families ? ` (${families.length})` : ''}</>}
+        </span>
+        <button className="dp-btn" onClick={() => setAudEdit({ audience: album.audience || 'all', picks: new Set(picks || []), q: '', msg: '' })}>Change</button>
+      </div>
+      {audEdit && (
+        <Modal title="Who can see this album?" maxWidth={520} onClose={() => !audEdit.busy && setAudEdit(null)}
+          footer={<><button className="dp-btn" disabled={audEdit.busy} onClick={() => setAudEdit(null)}>Cancel</button><button className="dp-btn dp-btn-primary" disabled={audEdit.busy} onClick={saveAudience}>{audEdit.busy ? 'Saving…' : 'Save'}</button></>}>
+          <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 14, marginBottom: 6 }}>
+            <input type="radio" checked={audEdit.audience === 'all'} onChange={() => setAudEdit({ ...audEdit, audience: 'all', msg: '' })} /> All families with a portal login
+          </label>
+          <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 14, marginBottom: 10 }}>
+            <input type="radio" checked={audEdit.audience === 'selected'} onChange={() => setAudEdit({ ...audEdit, audience: 'selected', msg: '' })} /> Only families I pick
+          </label>
+          {audEdit.audience === 'selected' && (() => {
+            const q = audEdit.q.trim().toLowerCase();
+            const list = (families || []).filter((f) => !q || `${f.name} ${f.kids || ''}`.toLowerCase().includes(q)).sort((a, b) => (audEdit.picks.has(b.customer_id) - audEdit.picks.has(a.customer_id)) || String(a.name).localeCompare(String(b.name)));
+            const toggle = (id) => { const n = new Set(audEdit.picks); if (n.has(id)) n.delete(id); else n.add(id); setAudEdit({ ...audEdit, picks: n, msg: '' }); };
+            return (
+              <>
+                <div style={{ position: 'relative', marginBottom: 8 }}>
+                  <Search size={14} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--dp-ink-faint)' }} />
+                  <input className="dp-input" type="search" placeholder="Search family or child name" value={audEdit.q} onChange={(e) => setAudEdit({ ...audEdit, q: e.target.value })} style={{ width: '100%', paddingLeft: 30 }} />
+                </div>
+                <div style={{ fontSize: 12.5, color: 'var(--dp-ink-soft)', marginBottom: 6 }}>{audEdit.picks.size} picked</div>
+                <div data-testid="family-picker" style={{ maxHeight: 300, overflowY: 'auto', border: '1px solid var(--dp-line)', borderRadius: 8 }}>
+                  {list.map((f) => (
+                    <label key={f.customer_id} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '8px 10px', borderBottom: '1px solid var(--dp-line)', cursor: 'pointer', background: audEdit.picks.has(f.customer_id) ? 'var(--dp-success-tint)' : '#fff' }}>
+                      <input type="checkbox" checked={audEdit.picks.has(f.customer_id)} onChange={() => toggle(f.customer_id)} style={{ marginTop: 3 }} />
+                      <span style={{ fontSize: 14 }}>{f.name}{f.kids && <div style={{ fontSize: 12.5, color: 'var(--dp-ink-soft)' }}>{f.kids}</div>}</span>
+                    </label>
+                  ))}
+                  {!list.length && <div style={{ padding: 12, fontSize: 13, color: 'var(--dp-ink-faint)' }}>No matching families.</div>}
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--dp-ink-faint)', marginTop: 6 }}>Only families with a parent portal login are listed — others can’t see albums.</div>
+              </>
+            );
+          })()}
+          {audEdit.msg && <p style={{ color: 'var(--dp-danger)', fontSize: 13, margin: '8px 0 0' }}>{audEdit.msg}</p>}
+          {album.published && <p style={{ fontSize: 12.5, color: 'var(--dp-ink-soft)', margin: '8px 0 0' }}>This album is already published — the change applies right away. Newly added families aren’t emailed automatically.</p>}
+        </Modal>
+      )}
       {album.published && (() => {
-        const fam = families || [];
+        const fam = audience;
         const byFam = Object.fromEntries(views.map((v) => [v.customer_id, v]));
         const opened = fam.filter((f) => byFam[f.customer_id]).length;
         const dl = fam.filter((f) => byFam[f.customer_id]?.downloaded_at).length;
@@ -361,7 +435,7 @@ function AlbumDetail({ album, photos, events, today, onBack, onEdit, reload, onD
                     </div>
                   );
                 })}
-                {!rows.length && <span style={{ color: 'var(--dp-ink-faint)' }}>No families have a portal login yet.</span>}
+                {!rows.length && <span style={{ color: 'var(--dp-ink-faint)' }}>{selectedOnly ? 'No families picked.' : 'No families have a portal login yet.'}</span>}
               </div>
             )}
           </div>
@@ -373,7 +447,7 @@ function AlbumDetail({ album, photos, events, today, onBack, onEdit, reload, onD
           {!album.published && <p style={{ fontSize: 14, margin: '0 0 12px' }}>Logged-in parents will be able to see and download these {photos.length} photos until <b>{fmtDay(addDaysISO(today, KEEP_DAYS))}</b> ({KEEP_DAYS} days). Then the album is deleted.</p>}
           <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 14, marginBottom: 10 }}>
             <input type="checkbox" checked={publishing.email} onChange={(e) => setPublishing({ ...publishing, email: e.target.checked })} style={{ marginTop: 3 }} />
-            <span>Email parents now<div style={{ fontSize: 12.5, color: 'var(--dp-ink-soft)' }}>{families ? `${families.filter((f) => f.email).length} families with a portal login` : 'Loading families…'} — one email each, with a link to the Photos tab.</div></span>
+            <span>Email parents now<div style={{ fontSize: 12.5, color: 'var(--dp-ink-soft)' }}>{families ? `${audience.filter((f) => f.email).length} ${selectedOnly ? 'picked ' : ''}famil${audience.filter((f) => f.email).length === 1 ? 'y' : 'ies'}${selectedOnly ? '' : ' with a portal login'}` : 'Loading families…'} — one email each, with a link to the Photos tab.</div></span>
           </label>
           <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 14 }}>
             <input type="checkbox" checked={publishing.remind} onChange={(e) => setPublishing({ ...publishing, remind: e.target.checked })} style={{ marginTop: 3 }} />

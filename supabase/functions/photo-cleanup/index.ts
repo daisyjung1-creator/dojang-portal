@@ -57,7 +57,12 @@ async function sendReminders(today: string) {
   for (const a of albums) {
     const { data: views } = await admin.from('photo_album_views').select('customer_id, downloaded_at').eq('album_id', a.id);
     const done = new Set((views || []).filter((v) => v.downloaded_at).map((v) => v.customer_id));
-    const to = (fams || []).filter((f) => !done.has(f.id) && String(f.email || '').trim());
+    let allowed: Set<string> | null = null; // "Only families I pick" albums
+    if (a.audience === 'selected') {
+      const { data: picks } = await admin.from('photo_album_families').select('customer_id').eq('album_id', a.id);
+      allowed = new Set((picks || []).map((p) => p.customer_id));
+    }
+    const to = (fams || []).filter((f) => (!allowed || allowed.has(f.id)) && !done.has(f.id) && String(f.email || '').trim());
     // Mark first so a retry can never send twice.
     await admin.from('photo_albums').update({ reminded_at: new Date().toISOString() }).eq('id', a.id);
     if (!to.length) continue;
@@ -113,7 +118,14 @@ Deno.serve(async (req) => {
       return json({ ok: true, albums: 1, files });
     }
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Edmonton' });
-    const reminders = await sendReminders(today);
+    // A reminder problem must not stop old albums from being deleted.
+    let reminders: number | string = 0;
+    try {
+      reminders = await sendReminders(today);
+    } catch (e) {
+      console.error('reminders', e);
+      reminders = `failed: ${(e as Error)?.message || e}`;
+    }
     const { data: expired } = await admin.from('photo_albums').select('id').lt('expires_on', today);
     const ids = (expired || []).map((a) => a.id);
     const files = ids.length ? await removeAlbums(ids) : 0;
