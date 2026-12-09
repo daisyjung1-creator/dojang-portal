@@ -465,7 +465,8 @@ export function plainTextEmailHtml(message: string, s: Settings, imageIds: strin
   return shell(textBlocks(body) + imgs + (signoff ? textBlocks(signoff) : ''), s);
 }
 
-// kind: 'new' (first invoice, no card saved yet), 'preauth' (card on file) or 'manual'.
+// kind: 'new' (first invoice, no card saved yet), 'preauth' (card on file), 'manual',
+// or 'failed' (notice that the saved card was declined).
 export function invoiceEmailHtml(inv: Invoice, lines: Line[], s: Settings, message: string, balance: number, kind = 'manual') {
   const lineRows = lines
     .map((l) => `<tr><td style="padding:7px 0;border-bottom:1px solid #e6e3da">${lineLabel(l)}</td><td style="padding:7px 0 7px 10px;border-bottom:1px solid #e6e3da;text-align:right;color:#6B6F66;white-space:nowrap">${Number(l.quantity) !== 1 ? '×' + Number(l.quantity) : ''}</td><td style="padding:7px 0 7px 10px;border-bottom:1px solid #e6e3da;text-align:right;white-space:nowrap">${money(l.amount)}</td></tr>`)
@@ -491,6 +492,8 @@ export function invoiceEmailHtml(inv: Invoice, lines: Line[], s: Settings, messa
     const other =
       kind === 'new'
         ? 'Secure credit card payment through TD Online Mart. At checkout you can save your card for automatic tuition payments.'
+        : kind === 'failed'
+        ? `Secure payment through TD Online Mart. You can also pay by e-Transfer${s.email ? ` to ${s.email}` : ''} or at the front desk.`
         : kind === 'preauth'
         ? `Secure payment through TD Online Mart. Prefer to use your card on file? Just reply to this email${s.email ? ` — or pay by e-Transfer to ${s.email}` : ''}.`
         : `Secure payment through TD Online Mart. You can also pay by e-Transfer${s.email ? ` to ${s.email}` : ''} or at the front desk.`;

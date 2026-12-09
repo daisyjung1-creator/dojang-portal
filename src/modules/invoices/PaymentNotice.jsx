@@ -47,7 +47,7 @@ export default function PaymentNoticeModal({ inv, cust, sentAt, today, onClose, 
     setBusy(true);
     try {
       // Sent as the invoice email: PDF attached, "Pay now" button under the message.
-      await queueEmail('invoice', list.join(', '), { invoice_id: inv.id, subject: form.subject, message: form.message });
+      await queueEmail('invoice', list.join(', '), { invoice_id: inv.id, subject: form.subject, message: form.message, ...(cust && !isManual(cust) ? { notice: 'card_failed' } : {}) });
       const at = new Date().toISOString();
       await supabase.from('invoices').update({ overdue_notice_at: at }).eq('id', inv.id);
       onSent(at);

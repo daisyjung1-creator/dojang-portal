@@ -149,6 +149,8 @@ async function sendInvoice(record: any) {
     const { count } = await supabase.from('invoice_payments').select('id', { count: 'exact', head: true }).eq('customer_id', inv.customer_id);
     if (!count) kind = 'new';
   }
+  // Notice that the saved card was declined (Home → Overdue): don't point back to that card.
+  if (record.payload?.notice === 'card_failed') kind = 'failed';
   const live = s.online_pay && s.online_pay_mode === 'live' && balance > 0.004;
   // With Pay now, the long pre-auth paragraph the portal used to add is replaced by one short line.
   const custom = record.payload?.preauth_note && live ? '' : record.payload?.message;
