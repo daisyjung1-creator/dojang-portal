@@ -1,5 +1,6 @@
 import StudentFlags from '../../components/StudentFlags';
 import React, { useEffect, useMemo, useState } from 'react';
+import ClassRing from '../../components/ClassRing';
 import { CircleCheck, CircleX, CalendarClock, CalendarX, BarChart3, Mail, Plus, Trash2, Check, Plane, Copy, User, AlertTriangle, Phone, Search } from 'lucide-react';
 import { supabase } from '../../supabaseClient';
 import { styles } from '../../lib/uiStyles';
@@ -1503,7 +1504,7 @@ const shortTime = (t) => {
   return `${((h + 11) % 12) + 1}:${String(m || 0).padStart(2, '0')}`;
 };
 
-// Classes attended, as bars: this month, this billing cycle (both against the
+// Classes attended, as rings (same as the student profile): this month, this billing cycle (both against the
 // classes expected from classes-per-week) and since the last belt test
 // (against the 21 needed to test).
 function ClassBars({ student, sum, records }) {
@@ -1513,32 +1514,15 @@ function ClassBars({ student, sum, records }) {
     sum.cycle && { label: 'This billing cycle', n: sum.cycle.classes, goal: sum.cycle.expected, sub: `${formatDate(sum.cycle.from)} – ${formatDate(sum.cycle.to)}`, extra: `${sum.cycle.absent} absent · ${sum.cycle.excused} excused` },
     { label: 'Since last belt test', n: since, goal: MIN_CLASSES, goalLabel: `${MIN_CLASSES} to test`, sub: student.last_test_date ? `since ${formatDate(student.last_test_date)}` : `since ${formatDate(countStart(student))} (no test yet)`, ready: since >= MIN_CLASSES },
   ].filter(Boolean);
-  const max = Math.max(...rows.map((r) => Math.max(r.n, r.goal || 0)), 1);
   return (
-    <div style={{ ...styles.metricCard, marginBottom: 12 }} data-testid="class-bars">
+    <div style={{ ...styles.metricCard, marginBottom: 12 }} data-testid="class-rings">
       <p style={{ ...styles.metricLabel, marginBottom: 10 }}>Classes attended</p>
-      {rows.map((r) => {
-        const pct = (r.n / max) * 100;
-        const goalPct = r.goal ? (r.goal / max) * 100 : null;
-        const colour = r.ready ? 'var(--dp-success)' : r.goal && r.n < r.goal * 0.6 ? 'var(--dp-warning)' : '#2B5C8A';
-        return (
-          <div key={r.label} style={{ display: 'grid', gridTemplateColumns: 'minmax(120px, 160px) 1fr 70px', gap: 10, alignItems: 'center', marginBottom: 10 }}>
-            <div>
-              <div style={{ fontSize: 13, fontWeight: 600 }}>{r.label}</div>
-              <div style={{ fontSize: 11.5, color: 'var(--dp-ink-soft)' }}>{r.sub}</div>
-            </div>
-            <div style={{ position: 'relative', height: 18, background: 'var(--dp-canvas)', borderRadius: 4 }} title={`${r.n} class${r.n === 1 ? '' : 'es'}${r.goal ? ` of ${r.goal} ${r.goalLabel ? '' : 'expected'}`.trimEnd() : ''}${r.extra ? ` · ${r.extra}` : ''}`}>
-              <div style={{ width: `${pct}%`, height: '100%', background: colour, borderRadius: 4, minWidth: r.n ? 3 : 0 }} />
-              {goalPct != null && <div aria-hidden="true" style={{ position: 'absolute', top: -3, bottom: -3, left: `calc(${goalPct}% - 1px)`, width: 2, background: 'var(--dp-ink)' }} />}
-            </div>
-            <div style={{ fontSize: 14, fontVariantNumeric: 'tabular-nums', textAlign: 'right' }}>
-              <b>{r.n}</b>
-              {r.goal ? <span style={{ color: 'var(--dp-ink-soft)', fontSize: 12 }}> / {r.goal}</span> : null}
-            </div>
-          </div>
-        );
-      })}
-      <p style={{ fontSize: 11.5, color: 'var(--dp-ink-soft)', margin: 0 }}>Line = classes expected (from classes per week) · for the belt test, the {MIN_CLASSES} classes needed{rows[rows.length - 1].ready ? ' — ready ✓' : ''}</p>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px 28px' }}>
+        {rows.map((r) => (
+          <ClassRing key={r.label} label={r.label} value={r.n} goal={r.goal || null} done={r.ready}
+            sub={<>{r.sub}{r.extra ? <><br />{r.extra}</> : null}{r.ready ? <><br /><span style={{ color: 'var(--dp-success)', fontWeight: 600 }}>Ready to test ✓</span></> : null}</>} />
+        ))}
+      </div>
     </div>
   );
 }
