@@ -1,15 +1,15 @@
-// photo-cleanup: deletes photo albums whose keep-until date (expires_on) has
-// passed — their files in the private "photos" bucket, then the rows.
-// Called daily by pg_cron with the private key from app_secrets
-// (photo_cleanup_key), or by the admin from the Photos page.
+// photo-cleanup: photo album jobs for the parent portal.
 //
-// POST { key }                       (pg_cron)
-// POST {} with the admin's login     (Photos page "Clean up now")
-// POST { album_id } with admin login (delete one album now, files included)
+// POST { key }                                   daily run (pg_cron, key from app_secrets photo_cleanup_key):
+//                                                 3-day reminders, then delete albums past expires_on
+// POST {} with the admin's login                 same as the daily run
+// POST { album_id } with admin login             delete one album now (files included)
+// POST { action: 'announce', album_id } (admin)  email the album's families that photos are ready
 //
-// The daily run also emails a reminder 3 days before an album is deleted, to
-// families with a portal login who haven't downloaded from it yet (if the
-// album's "remind" is on). Same wording as src/lib/photos.js photoEmail().
+// Emails go straight to Resend (one per family, in batches) with a "View photos"
+// button, in the same look as the portal's other emails. They're logged in
+// email_broadcasts / email_queue (marked sent) so they show in Email → history.
+// The 3-day reminder only goes to families who haven't downloaded yet.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4';
 
 const URL_ = Deno.env.get('SUPABASE_URL')!;
@@ -30,13 +30,94 @@ async function callerIsAdmin(req: Request) {
   return data === true;
 }
 
+// ── Emails ──────────────────────────────────────────────────────────────────
 const PHOTOS_LINK = 'https://teamhankook.canadataekwondo.org/?tab=photos';
+const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 const longDay = (iso: string) => new Date(iso + 'T00:00:00').toLocaleDateString('en-CA', { weekday: 'long', month: 'long', day: 'numeric' });
-function reminderEmail(album: { title: string; expires_on: string }, familyName: string) {
-  return {
-    subject: `Reminder: ${album.title} photos will be deleted on ${longDay(album.expires_on)}`,
-    message: `Hello ${familyName || 'there'},\n\nThe ${album.title} photo album in the parent portal will be deleted on ${longDay(album.expires_on)}. If you'd like to keep any photos, please download them before then (the Photos tab has a "Download all" button):\n${PHOTOS_LINK}\n\nBest Regards,\nMaster Daisy`,
-  };
+const FONT = 'font-family:Helvetica,Arial,sans-serif';
+const P = `margin:0 0 20px;${FONT};font-size:16px;line-height:1.6;color:#20241F`;
+
+type Album = { id: string; title: string; expires_on: string; audience?: string };
+type Settings = { business_name?: string; phone?: string; email?: string };
+
+// Same wording as the portal shows (src/lib/photos.js).
+function photoEmail(kind: 'new' | 'reminder', a: Album, familyName: string) {
+  const hello = `Hello ${familyName || 'there'},`;
+  const paras = kind === 'reminder'
+    ? [hello, `The ${a.title} photo album in the parent portal will be deleted on ${longDay(a.expires_on)}. If you'd like to keep any photos, please download them before then — tap the button below, then "Download all".`]
+    : [hello, `Photos from ${a.title} are now in the parent portal. Tap the button below to view and download them.`,
+      `The album will be available until ${longDay(a.expires_on)}, then it will be deleted — please download any photos you'd like to keep.`,
+      `These photos are for your family. Please don't post photos of other children online.`];
+  const subject = kind === 'reminder' ? `Reminder: ${a.title} photos will be deleted on ${longDay(a.expires_on)}` : `Photos from ${a.title} are ready`;
+  const signoff = 'Best Regards,\nMaster Daisy';
+  const text = `${paras.join('\n\n')}\n\nView photos: ${PHOTOS_LINK}\n\n${signoff}`;
+  return { subject, paras, signoff, text };
+}
+
+function photoEmailHtml(m: ReturnType<typeof photoEmail>, s: Settings) {
+  const p = (t: string) => `<p style="${P}">${esc(t).replace(/\n/g, '<br>')}</p>`;
+  const button = `<table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="margin:6px auto 26px"><tr><td style="background:#1b1b1b;border-radius:8px"><a href="${esc(PHOTOS_LINK)}" style="display:inline-block;padding:13px 28px;${FONT};font-size:16px;font-weight:bold;color:#ffffff;text-decoration:none;border-radius:8px">View photos</a></td></tr></table>`;
+  // button right after the paragraph that mentions it
+  const inner = m.paras.map((t, i) => p(t) + (i === 1 ? button : '')).join('') + p(m.signoff);
+  const footer = esc([s.business_name, s.phone, s.email].filter(Boolean).join(' · '));
+  return `<div style="background:#f3f2ee;padding:28px 12px;${FONT}">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:580px;margin:0 auto;background:#ffffff;border-radius:14px;border:1px solid #e6e3da">
+    <tr><td style="padding:30px 30px 10px">
+      <div style="width:28px;height:3px;background:#BE1C21;margin:0 0 12px"></div>
+      <div style="${FONT};font-size:13px;font-weight:bold;letter-spacing:0.04em;color:#20241F;text-transform:uppercase;margin:0 0 24px">${esc(s.business_name || '')}</div>
+      ${inner}
+    </td></tr>
+  </table>
+  <p style="max-width:580px;margin:14px auto 0;text-align:center;${FONT};font-size:12px;color:#8A8D84">${footer}</p>
+</div>`;
+}
+
+const splitEmails = (v: unknown) =>
+  [...new Set(String(v || '').split(/[,;\s]+/).map((e) => e.trim().toLowerCase()).filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)))];
+
+// Families with a portal login who can see this album.
+async function albumFamilies(a: Album) {
+  const { data: profs } = await admin.from('profiles').select('customer_id').eq('role', 'parent').not('customer_id', 'is', null);
+  let ids = [...new Set((profs || []).map((p) => p.customer_id as string))];
+  if (a.audience === 'selected') {
+    const { data: picks } = await admin.from('photo_album_families').select('customer_id').eq('album_id', a.id);
+    const ok = new Set((picks || []).map((p) => p.customer_id));
+    ids = ids.filter((id) => ok.has(id));
+  }
+  if (!ids.length) return [];
+  const { data } = await admin.from('customers').select('id, name, email').in('id', ids);
+  return (data || []).filter((f) => splitEmails(f.email).length);
+}
+
+// One email per family via Resend's batch API; logged so it shows in Email → history.
+async function sendPhotoEmails(kind: 'new' | 'reminder', a: Album, families: { id: string; name: string; email: string }[]) {
+  if (!families.length) return 0;
+  const key = Deno.env.get('RESEND_API_KEY');
+  const from = Deno.env.get('RESEND_FROM_ADDRESS');
+  if (!key || !from) throw new Error('Email is not set up (Resend secrets missing).');
+  const { data: s } = await admin.from('invoice_settings').select('business_name, phone, email').eq('id', 1).maybeSingle();
+  const settings: Settings = s || {};
+  const emails = families.map((f) => {
+    const m = photoEmail(kind, a, f.name);
+    return { f, m, body: { from, to: splitEmails(f.email), subject: m.subject, html: photoEmailHtml(m, settings), text: m.text, ...(settings.email ? { reply_to: settings.email } : {}) } };
+  });
+  // A copy for the dojang's own inbox (as the first family got it).
+  const own = String(settings.email || '').toLowerCase();
+  const copy = own && !emails.some((e) => e.body.to.includes(own)) ? [{ ...emails[0].body, to: [own], subject: `[Copy] ${emails[0].body.subject}` }] : [];
+  const all = [...emails.map((e) => e.body), ...copy];
+  for (let i = 0; i < all.length; i += 100) {
+    const r = await fetch('https://api.resend.com/emails/batch', { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify(all.slice(i, i + 100)) });
+    if (!r.ok) throw new Error(`Email failed: ${r.status} ${await r.text()}`);
+  }
+  const first = emails[0].m;
+  const { data: b } = await admin.from('email_broadcasts')
+    .insert({ subject: first.subject, message: first.text, audience: kind === 'reminder' ? 'Photo album reminder: families who haven\'t downloaded' : `Photo album: ${a.audience === 'selected' ? 'picked families' : 'families with a portal login'}`, recipient_count: emails.length })
+    .select('id').single();
+  if (b) {
+    const rows = emails.map((e) => ({ type: 'broadcast', broadcast_id: b.id, recipient_email: e.f.email, payload: { subject: e.m.subject, message: e.m.text }, sent: true }));
+    for (let i = 0; i < rows.length; i += 50) await admin.from('email_queue').insert(rows.slice(i, i + 50));
+  }
+  return emails.length;
 }
 
 const addDays = (iso: string, n: number) => {
@@ -49,38 +130,19 @@ async function sendReminders(today: string) {
   const { data: albums } = await admin.from('photo_albums').select('*')
     .eq('published', true).eq('remind', true).is('reminded_at', null)
     .gte('expires_on', today).lte('expires_on', addDays(today, 3));
-  if (!albums?.length) return 0;
-  const { data: profs } = await admin.from('profiles').select('customer_id').eq('role', 'parent').not('customer_id', 'is', null);
-  const famIds = [...new Set((profs || []).map((p) => p.customer_id))];
-  const { data: fams } = famIds.length ? await admin.from('customers').select('id, name, email').in('id', famIds) : { data: [] };
   let sent = 0;
-  for (const a of albums) {
-    const { data: views } = await admin.from('photo_album_views').select('customer_id, downloaded_at').eq('album_id', a.id);
-    const done = new Set((views || []).filter((v) => v.downloaded_at).map((v) => v.customer_id));
-    let allowed: Set<string> | null = null; // "Only families I pick" albums
-    if (a.audience === 'selected') {
-      const { data: picks } = await admin.from('photo_album_families').select('customer_id').eq('album_id', a.id);
-      allowed = new Set((picks || []).map((p) => p.customer_id));
-    }
-    const to = (fams || []).filter((f) => (!allowed || allowed.has(f.id)) && !done.has(f.id) && String(f.email || '').trim());
+  for (const a of albums || []) {
     // Mark first so a retry can never send twice.
     await admin.from('photo_albums').update({ reminded_at: new Date().toISOString() }).eq('id', a.id);
-    if (!to.length) continue;
-    const first = reminderEmail(a, '');
-    const { data: b, error } = await admin.from('email_broadcasts')
-      .insert({ subject: first.subject, message: first.message, audience: 'Photo album (reminder): families who haven\'t downloaded', recipient_count: to.length })
-      .select().single();
-    if (error) throw new Error(error.message);
-    const rows = to.map((f) => ({ type: 'broadcast', broadcast_id: b.id, recipient_email: f.email, payload: reminderEmail(a, f.name) }));
-    for (let i = 0; i < rows.length; i += 50) {
-      const { error: e2 } = await admin.from('email_queue').insert(rows.slice(i, i + 50));
-      if (e2) throw new Error(e2.message);
-    }
-    sent += rows.length;
+    const { data: views } = await admin.from('photo_album_views').select('customer_id, downloaded_at').eq('album_id', a.id);
+    const done = new Set((views || []).filter((v) => v.downloaded_at).map((v) => v.customer_id));
+    const fams = (await albumFamilies(a)).filter((f) => !done.has(f.id));
+    sent += await sendPhotoEmails('reminder', a, fams);
   }
   return sent;
 }
 
+// ── Deleting ────────────────────────────────────────────────────────────────
 async function removeAlbums(ids: string[]) {
   let files = 0;
   for (const id of ids) {
@@ -105,13 +167,23 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   try {
     const body = await req.json().catch(() => ({}));
-    let ok = false;
+    let viaKey = false;
     if (body?.key) {
       const { data } = await admin.from('app_secrets').select('value').eq('name', 'photo_cleanup_key').maybeSingle();
-      ok = !!data?.value && data.value === String(body.key);
+      viaKey = !!data?.value && data.value === String(body.key);
     }
-    if (!ok) ok = await callerIsAdmin(req);
-    if (!ok) return json({ error: 'Not allowed.' }, 403);
+    const isAdmin = viaKey ? false : await callerIsAdmin(req);
+    if (!viaKey && !isAdmin) return json({ error: 'Not allowed.' }, 403);
+
+    if (body?.action === 'announce') {
+      if (!isAdmin) return json({ error: 'Not allowed.' }, 403);
+      const { data: a } = await admin.from('photo_albums').select('*').eq('id', String(body.album_id || '')).maybeSingle();
+      if (!a) return json({ error: 'Album not found.' }, 404);
+      if (!a.published) return json({ error: 'Publish the album first.' }, 400);
+      const sent = await sendPhotoEmails('new', a, await albumFamilies(a));
+      await admin.from('photo_albums').update({ announced_at: new Date().toISOString() }).eq('id', a.id);
+      return json({ ok: true, sent });
+    }
 
     if (body?.album_id) {
       const files = await removeAlbums([String(body.album_id)]);

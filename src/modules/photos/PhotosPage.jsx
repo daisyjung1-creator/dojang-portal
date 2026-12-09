@@ -6,10 +6,7 @@ import { todayISO, addDaysISO } from '../../lib/billingDates';
 import Modal from '../../components/Modal';
 import Field from '../../components/Field';
 import { askConfirm } from '../../lib/dialogs';
-import { BUCKET, FREE_STORAGE_BYTES, KEEP_DAYS, mb, shrinkPhoto, signedUrls, daysLeft, queuePhotoEmails } from '../../lib/photos';
-import { PARENT_ORIGIN } from '../../lib/parentPortal';
-
-const PHOTOS_LINK = `${PARENT_ORIGIN}/?tab=photos`;
+import { BUCKET, FREE_STORAGE_BYTES, KEEP_DAYS, mb, shrinkPhoto, signedUrls, daysLeft } from '../../lib/photos';
 
 // Admin: photo albums for the parent portal. Photos are shrunk in the browser
 // before upload. Albums are kept 30 days (counted from publishing), then a
@@ -275,8 +272,9 @@ function AlbumDetail({ album, photos, events, today, onBack, onEdit, reload, onD
     let sent = 0;
     if (f.email) {
       try {
-        sent = await queuePhotoEmails('new', { ...album, ...patch }, audience, PHOTOS_LINK);
-        await supabase.from('photo_albums').update({ announced_at: new Date().toISOString() }).eq('id', album.id);
+        const { data, error: fnErr } = await supabase.functions.invoke('photo-cleanup', { body: { action: 'announce', album_id: album.id } });
+        if (fnErr || data?.error) throw new Error(data?.error || fnErr.message);
+        sent = data.sent || 0;
       } catch (e) {
         setPublishing(null);
         reload();
@@ -284,7 +282,7 @@ function AlbumDetail({ album, photos, events, today, onBack, onEdit, reload, onD
       }
     }
     setPublishing(null);
-    setMsg(`${wasPublished ? 'Saved' : `Published — parents can see it until ${fmtDay(patch.expires_on)}`}.${sent ? ` Emailing ${sent} famil${sent === 1 ? 'y' : 'ies'} (see Email → history).` : ''}`);
+    setMsg(`${wasPublished ? 'Saved' : `Published — parents can see it until ${fmtDay(patch.expires_on)}`}.${sent ? ` Emailed ${sent} famil${sent === 1 ? 'y' : 'ies'} (see Email → history).` : ''}`);
     reload();
   }
 
