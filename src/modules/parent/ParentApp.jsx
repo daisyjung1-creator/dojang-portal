@@ -203,13 +203,20 @@ function ParentLogin({ notice }) {
     setBusy(false);
     if (err) setError('Sign-in failed. Check your email and password, or click "Forgot password?".');
   }
-  async function forgot() {
+  const [view, setView] = useState('signin'); // 'signin' | 'forgot' | 'sent'
+  async function forgot(e) {
+    e.preventDefault();
     setError('');
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return setError('Enter your email address first.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return setError('Enter the email address the dojang has on file for your family.');
     setBusy(true);
     await callFn({ action: 'reset', email: email.trim() });
     setBusy(false);
-    setInfo(`If ${email.trim()} has a parent portal account, we've emailed it a link to set a new password. Check your inbox (and spam folder).`);
+    setView('sent');
+  }
+  function openForgot() {
+    setError('');
+    setInfo('');
+    setView('forgot');
   }
   // The emailed link was old or already used: send a fresh one right here.
   async function newLink() {
@@ -220,6 +227,33 @@ function ParentLogin({ notice }) {
     setBusy(false);
     setLinkSent(true);
   }
+  if (view === 'forgot')
+    return (
+      <Shell>
+        <form onSubmit={forgot} style={card}>
+          <h1 style={{ fontSize: 20, margin: '0 0 4px' }}>Reset your password</h1>
+          <p style={{ fontSize: 16, color: C.soft, margin: '0 0 6px' }}>Enter the email address the dojang has on file for your family. We'll email you a link to set a new password.</p>
+          <label style={label}>Email</label>
+          <input type="email" autoComplete="email" autoFocus style={input} value={email} onChange={(e) => setEmail(e.target.value)} required />
+          {error && <p style={{ color: C.red, fontSize: 13 }}>{error}</p>}
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 14 }}>
+            <button type="submit" style={primary} disabled={busy}>{busy ? 'Sending…' : 'Send me a link'}</button>
+            <button type="button" style={{ ...btn, border: 'none', color: C.soft }} onClick={() => { setError(''); setView('signin'); }} disabled={busy}>Back to sign in</button>
+          </div>
+        </form>
+      </Shell>
+    );
+  if (view === 'sent')
+    return (
+      <Shell>
+        <div style={card}>
+          <h1 style={{ fontSize: 20, margin: '0 0 8px' }}>Check your email</h1>
+          <p style={{ fontSize: 16, margin: '0 0 10px' }}>If <b>{email.trim()}</b> is registered for the parent portal, we've sent it a link to set a new password.</p>
+          <p style={{ fontSize: 15, color: C.soft, margin: '0 0 14px' }}>Open the <b>newest</b> email from us and tap "Set my password" once. Check your spam folder too. Nothing arrived? Make sure it's the email the dojang has on file, or contact the dojang.</p>
+          <button type="button" style={primary} onClick={() => setView('signin')}>Back to sign in</button>
+        </div>
+      </Shell>
+    );
   return (
     <Shell>
       <form onSubmit={submit} style={card}>
@@ -246,7 +280,7 @@ function ParentLogin({ notice }) {
         {info && <p style={{ color: C.green, fontSize: 13 }}>{info}</p>}
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 14 }}>
           <button type="submit" style={primary} disabled={busy}>Sign in</button>
-          <button type="button" style={{ ...btn, border: 'none', color: C.soft }} onClick={forgot} disabled={busy}>Forgot password?</button>
+          <button type="button" style={{ ...btn, border: 'none', color: C.soft }} onClick={openForgot} disabled={busy}>Forgot password?</button>
         </div>
       </form>
       <p style={{ fontSize: 14, color: C.soft, textAlign: 'center' }}>No account yet? Ask the dojang to send you a parent portal invite.</p>
