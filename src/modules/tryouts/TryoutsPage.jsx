@@ -13,6 +13,8 @@ import TextCopyModal from '../../components/TextCopyModal';
 import { useAuth } from '../../auth/AuthContext';
 import { fillTemplate, tryoutVars, timeLabel, trialFollowup } from '../../lib/emailTemplates';
 import { notice } from '../../lib/dialogs';
+import HoverInfo from '../../components/HoverInfo';
+import TrialInfo from '../../components/TrialInfo';
 
 const norm = (n) => String(n || '').toLowerCase().replace(/\s+/g, ' ').trim();
 const addDays = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
@@ -30,6 +32,13 @@ function emptyForm(time = '16:30') {
 export default function TryoutsPage({ setActiveTab, tabs, embedded = false, cmd = null, onChanged }) {
   const { isAdmin } = useAuth();
   const [tryouts, setTryouts] = useState([]);
+  const [leadMap, setLeadMap] = useState({});
+  // Name with an info card (child, parent, trials, notes) on hover / tap.
+  const nameInfo = (t) => {
+    const lead = t.lead_id ? leadMap[t.lead_id] : null;
+    const trials = t.lead_id ? tryouts.filter((x) => x.lead_id === t.lead_id) : [t];
+    return <HoverInfo content={<TrialInfo lead={lead} trials={trials} />}>{t.student_name}</HoverInfo>;
+  };
   const [statusFilter, setStatusFilter] = useState('all');
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
@@ -91,8 +100,13 @@ export default function TryoutsPage({ setActiveTab, tabs, embedded = false, cmd 
   }
 
   async function fetchTryouts() {
-    const { data } = await supabase.from('tryouts').select('*').order('date', { ascending: false });
+    const [{ data }, { data: ld }] = await Promise.all([
+      supabase.from('tryouts').select('*').order('date', { ascending: false }),
+      // inquiry notes for the name info card (staff logins may not see leads — then just trial notes)
+      supabase.from('leads').select('*'),
+    ]);
     setTryouts(data || []);
+    setLeadMap(Object.fromEntries((ld || []).map((l) => [l.id, l])));
     onChanged?.();
   }
 
@@ -268,7 +282,7 @@ export default function TryoutsPage({ setActiveTab, tabs, embedded = false, cmd 
                   {notJoined.map((t) => (
                     <tr key={t.id} className="dp-row">
                       <td style={{ fontWeight: 500 }}>
-                        {t.student_name}
+                        {nameInfo(t)}
                         {t.student_age != null && <span style={{ fontWeight: 400, color: 'var(--dp-ink-faint)' }}> · {t.student_age}y</span>}
                         {t.status === 'Scheduled' && <div style={{ fontSize: 12, color: 'var(--dp-warning)', fontWeight: 400 }}>Status not updated — did they come?</div>}
                       </td>
@@ -333,7 +347,7 @@ export default function TryoutsPage({ setActiveTab, tabs, embedded = false, cmd 
                       </div>
                       <div style={{ flex: '1 1 220px', minWidth: 0 }}>
                         <div style={{ fontSize: 'var(--dp-text-title)', fontWeight: 600 }}>
-                          {t.student_name}
+                          {nameInfo(t)}
                           {t.student_age != null && <span style={{ fontWeight: 400, color: 'var(--dp-ink-soft)' }}> · {t.student_age}y</span>}
                         </div>
                         <div style={{ fontSize: 'var(--dp-text-label)', color: 'var(--dp-ink-soft)', marginTop: 2 }}>
@@ -404,7 +418,7 @@ export default function TryoutsPage({ setActiveTab, tabs, embedded = false, cmd 
                 return (
                   <tr key={t.id} className="dp-row">
                     <td style={{ fontWeight: 500, minWidth: 140 }}>
-                      {t.student_name}
+                      {nameInfo(t)}
                       {t.student_age != null && <span style={{ fontWeight: 400, color: 'var(--dp-ink-faint)' }}> · {t.student_age}y</span>}
                       {t.experience && t.experience !== 'None' && <div style={{ fontSize: 12, color: 'var(--dp-warning)', fontWeight: 600 }}>{t.experience === 'Black belt' ? 'Black belt (Adv)' : 'Color belt (Inter)'}</div>}
                       {/^Booked online/.test(t.notes || '') && <div style={{ fontSize: 12, color: 'var(--dp-info)', fontWeight: 400 }}>Booked online</div>}

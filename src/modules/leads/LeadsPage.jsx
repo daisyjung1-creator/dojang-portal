@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Search, Plus, Pencil, Trash2, Check, TrendingUp, MessageSquare, CalendarPlus, Mail } from 'lucide-react';
 import TryoutsPage from '../tryouts/TryoutsPage';
 import { timeLabel } from '../../lib/emailTemplates';
+import HoverInfo from '../../components/HoverInfo';
+import TrialInfo from '../../components/TrialInfo';
 import LeadMessageModal from './LeadMessageModal';
 import { supabase } from '../../supabaseClient';
 import { styles } from '../../lib/uiStyles';
@@ -275,7 +277,9 @@ export default function LeadsPage({ setActiveTab, tabs }) {
                 return (
                   <tr key={l.id} className="dp-row">
                     <td style={{ fontWeight: 500 }}>
-                      {l.student_name || <span style={{ color: 'var(--dp-ink-faint)', fontWeight: 400 }}>{leadKids(l).length > 1 ? `${leadKids(l).length} children` : 'Child'} (no name yet)</span>}
+                      <HoverInfo content={<TrialInfo lead={l} trials={trialsByLead[l.id] || []} />}>
+                        {l.student_name || <span style={{ color: 'var(--dp-ink-faint)', fontWeight: 400 }}>{leadKids(l).length > 1 ? `${leadKids(l).length} children` : 'Child'} (no name yet)</span>}
+                      </HoverInfo>
                       {leadKids(l).some((k) => k.age !== '' && k.age != null) && <span style={{ fontWeight: 400, color: 'var(--dp-ink-faint)', fontSize: 12.5 }}> · {leadKids(l).map((k) => (k.age !== '' && k.age != null ? k.age + 'y' : '?')).join(', ')}</span>}
                       {l.linked_student_id && (
                         <span style={{ marginLeft: 6, fontSize: 12.5, color: 'var(--dp-ink-soft)', border: '1px solid var(--dp-line)', borderRadius: 999, padding: '1px 6px' }}>Linked</span>
