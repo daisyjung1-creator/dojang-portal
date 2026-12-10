@@ -95,7 +95,7 @@ export default function ParentApp() {
   const { session, loading, role, signOut } = useAuth();
   const [mode, setMode] = useState(null); // 'setpw' after following an emailed link
   const [linkLogin, setLinkLogin] = useState(null); // { token, email } from the link
-  const [linkError, setLinkError] = useState('');
+  const [linkError, setLinkError] = useState(null);
   const [verifying, setVerifying] = useState(() => new URLSearchParams(window.location.search).has('token_hash'));
 
   useEffect(() => {
@@ -107,7 +107,7 @@ export default function ParentApp() {
       touch();
       const { data, error } = await supabase.auth.verifyOtp({ token_hash: token, type: q.get('type') || 'recovery' });
       window.history.replaceState(null, '', isParentHost() ? '/' : '/parent');
-      if (error || !data?.session) setLinkError('This link has expired or was already used. Enter your email below and click "Forgot password?" to get a new one.');
+      if (error || !data?.session) setLinkError({ email: q.get('e') || '' });
       else {
         setLinkLogin({ token: data.session.access_token, email: data.user?.email || data.session.user?.email || '' });
         setMode('setpw');
@@ -158,7 +158,8 @@ function Shell({ children, right, wide }) {
 }
 
 function ParentLogin({ notice }) {
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(notice?.email || '');
+  const [linkSent, setLinkSent] = useState(false);
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
@@ -190,13 +191,33 @@ function ParentLogin({ notice }) {
     setBusy(false);
     setInfo(`If ${email.trim()} has a parent portal account, we've emailed it a link to set a new password. Check your inbox (and spam folder).`);
   }
+  // The emailed link was old or already used: send a fresh one right here.
+  async function newLink() {
+    setError('');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return setError('Enter your email address below first.');
+    setBusy(true);
+    await callFn({ action: 'reset', email: email.trim() });
+    setBusy(false);
+    setLinkSent(true);
+  }
   return (
     <Shell>
       <form onSubmit={submit} style={card}>
         <h1 style={{ fontSize: 20, margin: '0 0 4px' }}>Sign in</h1>
         <p style={{ fontSize: 16, color: C.soft, margin: '0 0 6px' }}>Use the email address the dojang has on file for your family.</p>
         {idle && <p style={{ background: 'var(--dp-warning-tint)', color: 'var(--dp-warning)', fontSize: 13, padding: '8px 10px', borderRadius: 8 }}>You were signed out after 1 hour of no activity. Please sign in again.</p>}
-        {notice && <p style={{ background: 'var(--dp-danger-tint)', color: 'var(--dp-danger)', fontSize: 13, padding: '8px 10px', borderRadius: 8 }}>{notice}</p>}
+        {notice && !linkSent && (
+          <div style={{ background: 'var(--dp-danger-tint)', color: 'var(--dp-danger)', fontSize: 14, padding: '10px 12px', borderRadius: 8, margin: '10px 0' }}>
+            <div style={{ fontWeight: 700, marginBottom: 4 }}>This link has expired or was already used.</div>
+            <div style={{ marginBottom: 10 }}>Each link works only once. We can email you a new one{notice.email ? ` at ${notice.email}` : ' (enter your email below first)'}.</div>
+            <button type="button" style={primary} onClick={newLink} disabled={busy}>Email me a new link</button>
+          </div>
+        )}
+        {linkSent && (
+          <div style={{ background: 'var(--dp-success-tint)', color: 'var(--dp-success)', fontSize: 14, padding: '10px 12px', borderRadius: 8, margin: '10px 0' }}>
+            New link sent to {email.trim()}. Open the <b>newest</b> email from us and tap "Set my password" once. (Check spam too. If you asked a few minutes ago, the newest email you already have will work.)
+          </div>
+        )}
         <label style={label}>Email</label>
         <input type="email" autoComplete="email" style={input} value={email} onChange={(e) => setEmail(e.target.value)} required />
         <label style={label}>Password</label>

@@ -77,7 +77,7 @@ async function linkFor(email: string, origin: string) {
   if (error) throw error;
   const hashed = data.properties?.hashed_token;
   if (!hashed) throw new Error('No link token returned');
-  return `${portalPage(origin)}${portalPage(origin) === origin ? '/' : ''}?token_hash=${encodeURIComponent(hashed)}&type=recovery`;
+  return `${portalPage(origin)}${portalPage(origin) === origin ? '/' : ''}?token_hash=${encodeURIComponent(hashed)}&type=recovery&e=${encodeURIComponent(email)}`;
 }
 
 const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
