@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { isFamilyPriced, eventPriceLabel, eventCharge } from '../../lib/eventPricing';
 import { LogOut, CalendarX, Users, Ticket, Receipt, FileText, CalendarDays, Mail, Check, Printer, X, Eye, EyeOff, ChevronLeft, ChevronRight, Award, Download, CircleCheck, Image as ImageIcon } from 'lucide-react';
 import logo from '../../assets/logo.png';
@@ -91,33 +91,53 @@ async function callFn(body, token) {
   return data || {};
 }
 
+// The emailed "Set my password" link. Kept outside the component: signing in
+// with the link makes the app briefly show "Loading…" (while it looks up the
+// login), which unmounts this page — the "set your password" step must still
+// be there when it comes back.
+let link = { mode: null, login: null, error: null, verifying: false };
+let linkStarted = false;
+const linkListeners = new Set();
+function setLink(p) {
+  link = { ...link, ...p };
+  linkListeners.forEach((f) => f());
+}
+function startLink() {
+  if (linkStarted) return;
+  linkStarted = true;
+  const q = new URLSearchParams(window.location.search);
+  const token = q.get('token_hash');
+  if (!token) return;
+  link = { ...link, verifying: true };
+  (async () => {
+    touch();
+    const { data, error } = await supabase.auth.verifyOtp({ token_hash: token, type: q.get('type') || 'recovery' });
+    window.history.replaceState(null, '', isParentHost() ? '/' : '/parent');
+    if (error || !data?.session) setLink({ error: { email: q.get('e') || '' }, verifying: false });
+    else setLink({ login: { token: data.session.access_token, email: data.user?.email || data.session.user?.email || '' }, mode: 'setpw', verifying: false });
+  })();
+}
+function useLink() {
+  startLink();
+  return useSyncExternalStore(
+    (f) => {
+      linkListeners.add(f);
+      return () => linkListeners.delete(f);
+    },
+    () => link,
+  );
+}
+
 export default function ParentApp() {
   const { session, loading, role, signOut } = useAuth();
-  const [mode, setMode] = useState(null); // 'setpw' after following an emailed link
-  const [linkLogin, setLinkLogin] = useState(null); // { token, email } from the link
-  const [linkError, setLinkError] = useState(null);
-  const [verifying, setVerifying] = useState(() => new URLSearchParams(window.location.search).has('token_hash'));
+  const { mode, login: linkLogin, error: linkError, verifying } = useLink();
 
   useEffect(() => {
     document.title = 'Parent portal';
-    const q = new URLSearchParams(window.location.search);
-    const token = q.get('token_hash');
-    if (!token) return;
-    (async () => {
-      touch();
-      const { data, error } = await supabase.auth.verifyOtp({ token_hash: token, type: q.get('type') || 'recovery' });
-      window.history.replaceState(null, '', isParentHost() ? '/' : '/parent');
-      if (error || !data?.session) setLinkError({ email: q.get('e') || '' });
-      else {
-        setLinkLogin({ token: data.session.access_token, email: data.user?.email || data.session.user?.email || '' });
-        setMode('setpw');
-      }
-      setVerifying(false);
-    })();
   }, []);
 
   // Set the password first (works even if the browser didn't keep the login).
-  if (mode === 'setpw' && linkLogin) return <SetPassword login={linkLogin} onDone={() => { setMode(null); setLinkLogin(null); }} />;
+  if (mode === 'setpw' && linkLogin) return <SetPassword login={linkLogin} onDone={() => setLink({ mode: null, login: null })} />;
   if (loading || verifying || (session && !role)) return <Shell><p style={{ color: C.soft }}>Loading…</p></Shell>;
   if (!session) return <ParentLogin notice={linkError} />;
   if (PREVIEW_ID && role === 'admin')
