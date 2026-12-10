@@ -18,6 +18,7 @@ export const PATCHES = [
   { name: 'Perseverance', intro: 'The Perseverance patch goes to a student who never gives up. When something is hard, they keep practicing until they get it. That is the Indomitable Spirit of Taekwondo.' },
   { name: 'Cooperation', intro: 'The Cooperation patch goes to a student who works well with everyone — holding targets, helping partners and making the whole class better.' },
   { name: 'Courtesy', intro: 'The Courtesy patch goes to a student who is always polite and respectful. They bow with meaning, listen carefully and treat everyone with kindness — the first tenet of Taekwondo.' },
+  { name: 'Respect', intro: 'The Respect patch goes to a student who shows respect to their instructors, parents and classmates. They listen, follow directions and treat others the way they want to be treated.' },
   { name: 'Friendship', intro: 'The Friendship patch goes to a student who makes everyone feel welcome. They include new students, cheer for their classmates and make our dojang feel like family.' },
   { name: 'Consideration', intro: 'The Consideration patch goes to a student who thinks of others first. They notice when someone needs help and are always thoughtful and caring.' },
 ];
