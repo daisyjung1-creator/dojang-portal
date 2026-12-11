@@ -60,8 +60,12 @@ export default function TryoutsPage({ setActiveTab, tabs, embedded = false, cmd 
   useEffect(() => {
     fetchTryouts();
     supabase.from('invoice_settings').select('*').eq('id', 1).maybeSingle().then(({ data }) => setSettings(data || {}));
-    if (isAdmin) supabase.from('students').select('name, guardian_phone').then(({ data }) => setStudentNames(new Set((data || []).flatMap((x) => [norm(x.name), ...(digits(x.guardian_phone).length >= 7 ? [kidKey(x.name, x.guardian_phone)] : [])]))));
   }, []);
+  // Students (for the follow-up) — once the admin role is known; right after
+  // sign-in the role arrives a moment after the page first draws.
+  useEffect(() => {
+    if (isAdmin) supabase.from('students').select('name, guardian_phone').then(({ data }) => setStudentNames(new Set((data || []).flatMap((x) => [norm(x.name), ...(digits(x.guardian_phone).length >= 7 ? [kidKey(x.name, x.guardian_phone)] : [])]))));
+  }, [isAdmin]);
 
   const defaultTime = (settings.default_tryout_time || '16:30').slice(0, 5);
 
