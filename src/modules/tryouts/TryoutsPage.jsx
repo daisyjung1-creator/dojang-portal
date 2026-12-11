@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, Pencil, Trash2, Check, Mail, Link2, MessageSquare, Copy, Clock } from 'lucide-react';
+import { Plus, Pencil, Trash2, Check, Mail, Link2, MessageSquare, Copy, Clock, CalendarPlus, UserPlus } from 'lucide-react';
 import { TRIAL_LINK, JOIN_LINK, KIDSPORT_URL } from '../leads/LeadMessageModal';
 import { supabase } from '../../supabaseClient';
 import { styles } from '../../lib/uiStyles';
@@ -11,12 +11,15 @@ import ConfirmDialog from '../../components/ConfirmDialog';
 import EmailComposeModal from '../../components/EmailComposeModal';
 import TextCopyModal from '../../components/TextCopyModal';
 import { useAuth } from '../../auth/AuthContext';
-import { fillTemplate, tryoutVars, timeLabel, trialFollowup } from '../../lib/emailTemplates';
+import { fillTemplate, tryoutVars, timeLabel, trialFollowup, trialRebook } from '../../lib/emailTemplates';
 import { notice } from '../../lib/dialogs';
 import HoverInfo from '../../components/HoverInfo';
 import TrialInfo from '../../components/TrialInfo';
 
 const norm = (n) => String(n || '').toLowerCase().replace(/\s+/g, ' ').trim();
+const digits = (v) => String(v || '').replace(/\D/g, '').slice(-10);
+// Same child: first name + parent's phone (trial names are often first name only).
+const kidKey = (name, phone) => `${norm(name).split(' ')[0]}|${digits(phone)}`;
 const addDays = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
 const daysAgo = (iso) => { const n = Math.round((new Date(todayISO() + 'T12:00:00') - new Date(iso + 'T12:00:00')) / 864e5); return n === 1 ? 'yesterday' : `${n} days ago`; };
 
@@ -57,7 +60,7 @@ export default function TryoutsPage({ setActiveTab, tabs, embedded = false, cmd 
   useEffect(() => {
     fetchTryouts();
     supabase.from('invoice_settings').select('*').eq('id', 1).maybeSingle().then(({ data }) => setSettings(data || {}));
-    if (isAdmin) supabase.from('students').select('name').then(({ data }) => setStudentNames(new Set((data || []).map((x) => norm(x.name)))));
+    if (isAdmin) supabase.from('students').select('name, guardian_phone').then(({ data }) => setStudentNames(new Set((data || []).flatMap((x) => [norm(x.name), ...(digits(x.guardian_phone).length >= 7 ? [kidKey(x.name, x.guardian_phone)] : [])]))));
   }, []);
 
   const defaultTime = (settings.default_tryout_time || '16:30').slice(0, 5);
@@ -92,6 +95,7 @@ export default function TryoutsPage({ setActiveTab, tabs, embedded = false, cmd 
   }
   const openText = (t) => setTextMsg({ title: `Trial confirmation text — ${t.student_name}`, phone: t.guardian_phone, body: trialText(t), onDone: () => markTexted(t) });
   const openFollowText = (t) => setTextMsg({ title: `Follow-up text — ${t.student_name}`, phone: t.guardian_phone, body: trialFollowup(t, settings, JOIN_LINK).text, onDone: () => markFollowed(t.id) });
+  const openRebookText = (t) => setTextMsg({ title: `New trial date text — ${t.student_name}`, phone: t.guardian_phone, body: trialRebook(t, settings, TRIAL_LINK).text, onDone: () => markFollowed(t.id) });
   async function markTexted(t) {
     if (t.guardian_email || t.confirmation_sent) return;
     await supabase.from('tryouts').update({ confirmation_sent: true }).eq('id', t.id);
@@ -183,26 +187,46 @@ export default function TryoutsPage({ setActiveTab, tabs, embedded = false, cmd 
     onChanged?.(); // the inquiry's status follows the trial
   }
 
-  async function convertToRegistration(t) {
-    await setStatus(t.id, 'Converted');
-    sessionStorage.setItem('registerDraft', JSON.stringify({ name: t.student_name, guardian_name: t.guardian_name, guardian_phone: t.guardian_phone, guardian_email: t.guardian_email, class_name: t.class_name }));
+  // Sign-up: open Enrollment with the family's details. The trial is closed
+  // (Converted) once the registration is saved — the inquiry turns Enrolled.
+  function convertToRegistration(t) {
+    sessionStorage.setItem('registerDraft', JSON.stringify({ name: t.student_name, guardian_name: t.guardian_name, guardian_phone: t.guardian_phone, guardian_email: t.guardian_email, class_name: t.class_name, lead_id: t.lead_id || null }));
     setActiveTab('register');
   }
 
-  // Came to a trial (or the day has passed and nobody updated it) but isn't a student yet.
-  const notJoined = useMemo(() => {
-    if (!studentNames) return [];
-    const today = todayISO();
-    return tryouts
-      .filter((t) => t.date && t.date < today && (t.status === 'Attended' || t.status === 'Scheduled') && !studentNames.has(norm(t.student_name)))
-      .filter((t) => t.date >= addDays(today, -90))
-      .sort((a, b) => (a.followup_sent_at ? 1 : 0) - (b.followup_sent_at ? 1 : 0) || b.date.localeCompare(a.date));
-  }, [tryouts, studentNames]);
-  const waiting = notJoined.filter((t) => !t.followup_sent_at).length;
+  // No-show: book a new trial for the same child (same inquiry).
+  function openRebook(t) {
+    setEditingId(null);
+    setForm({ ...emptyForm(defaultTime), lead_id: t.lead_id || null, student_name: t.student_name || '', student_age: t.student_age ?? '', experience: t.experience || '', guardian_name: t.guardian_name || '', guardian_phone: t.guardian_phone || '', guardian_email: t.guardian_email || '', class_name: t.class_name || '' });
+    setFormError('');
+    setModalOpen(true);
+  }
 
-  function openFollowEmail(t) {
-    const f = trialFollowup(t, settings, JOIN_LINK);
-    setEmail({ title: `Follow-up — ${t.student_name}`, type: 'broadcast', to: t.guardian_email || '', subject: f.subject, message: f.message, payload: { tryout_id: t.id }, followupId: t.id, note: t.followup_sent_at ? `A follow-up was already sent on ${t.followup_sent_at.slice(0, 10)}.` : '' });
+  // Trial follow-up (last 90 days, not a student yet, inquiry not closed):
+  //   check  — trial day passed, status never updated: did they come?
+  //   join   — came to the trial: invite them to sign up
+  //   rebook — didn't come: offer a new trial date
+  // A newer trial for the same child replaces the old one.
+  const follow = useMemo(() => {
+    const empty = { check: [], join: [], rebook: [] };
+    if (!studentNames) return empty;
+    const today = todayISO();
+    const from = addDays(today, -90);
+    const isStudent = (t) => studentNames.has(norm(t.student_name)) || (digits(t.guardian_phone).length >= 7 && studentNames.has(kidKey(t.student_name, t.guardian_phone)));
+    const closed = (t) => { const l = t.lead_id && leadMap[t.lead_id]; return !!l && (l.status === 'Enrolled' || l.status === 'Not Enrolled'); };
+    const replaced = (t) => tryouts.some((x) => x.id !== t.id && x.date > t.date && norm(x.student_name) === norm(t.student_name) && (x.lead_id || null) === (t.lead_id || null) && x.status !== 'Not joining');
+    const open = tryouts
+      .filter((t) => t.date && t.date < today && t.date >= from && ['Scheduled', 'Attended', 'No-show'].includes(t.status))
+      .filter((t) => !isStudent(t) && !closed(t) && !replaced(t))
+      .sort((a, b) => (a.followup_sent_at ? 1 : 0) - (b.followup_sent_at ? 1 : 0) || b.date.localeCompare(a.date));
+    return { check: open.filter((t) => t.status === 'Scheduled'), join: open.filter((t) => t.status === 'Attended'), rebook: open.filter((t) => t.status === 'No-show') };
+  }, [tryouts, studentNames, leadMap]);
+  const followCount = follow.check.length + follow.join.length + follow.rebook.length;
+  const waiting = [...follow.join, ...follow.rebook].filter((t) => !t.followup_sent_at).length;
+
+  function openFollowEmail(t, rebook = false) {
+    const f = rebook ? trialRebook(t, settings, TRIAL_LINK) : trialFollowup(t, settings, JOIN_LINK);
+    setEmail({ title: `${rebook ? 'New trial date' : 'Follow-up'} — ${t.student_name}`, type: 'broadcast', to: t.guardian_email || '', subject: f.subject, message: f.message, payload: { tryout_id: t.id }, followupId: t.id, note: t.followup_sent_at ? `A follow-up was already sent on ${t.followup_sent_at.slice(0, 10)}.` : '' });
   }
   function followSmsHref(t) {
     const phone = String(t.guardian_phone || '').replace(/[^\d+]/g, '');
@@ -261,59 +285,74 @@ export default function TryoutsPage({ setActiveTab, tabs, embedded = false, cmd 
         </div>
       </div>
 
-      {isAdmin && notJoined.length > 0 && (
+      {isAdmin && followCount > 0 && (
         <div style={{ ...styles.card, padding: '14px 16px', marginBottom: 16 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <div style={{ flex: 1, minWidth: 220 }}>
-              <div style={{ fontWeight: 600, fontSize: 14 }}>Tried a class, not joined yet ({notJoined.length})</div>
+              <div style={{ fontWeight: 600, fontSize: 14 }}>Trial follow-up ({followCount})</div>
               <div style={{ fontSize: 12, color: 'var(--dp-ink-faint)' }}>
-                Trials in the last 90 days with no student record. {waiting ? `${waiting} not followed up yet — ` : 'All followed up. '}ask if they'd like to join (email or text).
+                Trials in the last 90 days, not joined yet. {waiting ? `${waiting} not contacted yet.` : 'Everyone contacted.'} Enrolled families drop off by themselves.
               </div>
             </div>
             <button className="dp-btn" style={{ fontSize: 12.5 }} onClick={() => setShowFollow(!showFollow)}>{showFollow ? 'Hide' : 'Show'}</button>
           </div>
-          {showFollow && (
-            <div style={{ overflowX: 'auto', marginTop: 10 }}>
-              <table className="dp-table">
-                <thead>
-                  <tr><th>Student</th><th>Parent</th><th>Trial</th><th>Follow-up</th><th></th></tr>
-                </thead>
-                <tbody>
-                  {notJoined.map((t) => (
-                    <tr key={t.id} className="dp-row">
-                      <td style={{ fontWeight: 500 }}>
-                        {nameInfo(t)}
-                        {t.student_age != null && <span style={{ fontWeight: 400, color: 'var(--dp-ink-faint)' }}> · {t.student_age}y</span>}
-                        {t.status === 'Scheduled' && <div style={{ fontSize: 12, color: 'var(--dp-warning)', fontWeight: 400 }}>Status not updated — did they come?</div>}
-                      </td>
-                      <td style={{ fontSize: 13 }}>{t.guardian_name || '—'}<div style={{ fontSize: 12.5, color: 'var(--dp-ink-faint)' }}>{t.guardian_phone || ''}</div></td>
-                      <td style={{ fontSize: 12.5, whiteSpace: 'nowrap' }}>{t.date} · {t.class_name || '—'}<div style={{ fontSize: 12.5, color: 'var(--dp-ink-faint)' }}>{daysAgo(t.date)}</div></td>
-                      <td>
-                        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
-                          {t.guardian_email && (
-                            <button className="dp-btn" style={{ padding: '3px 8px', fontSize: 12 }} onClick={() => openFollowEmail(t)}><Mail size={12} /> Email</button>
+          {showFollow && [
+            ['check', 'Did they come?', 'The trial day has passed but the status was never updated.'],
+            ['join', 'Came to a trial — invite to sign up', 'Send the sign-up message. When they say yes, press Sign up to open Enrollment.'],
+            ['rebook', 'Missed the trial — offer a new date', 'Send the new-date message (it has the booking link), or book a new trial for them.'],
+          ].filter(([k]) => follow[k].length).map(([k, title, hint]) => (
+            <div key={k} style={{ marginTop: 14 }}>
+              <div style={{ fontWeight: 600, fontSize: 13 }}>{title} ({follow[k].length})</div>
+              <div style={{ fontSize: 12, color: 'var(--dp-ink-faint)', marginBottom: 4 }}>{hint}</div>
+              <div style={{ overflowX: 'auto' }}>
+                <table className="dp-table">
+                  <tbody>
+                    {follow[k].map((t) => (
+                      <tr key={t.id} className="dp-row">
+                        <td style={{ fontWeight: 500, width: '24%' }}>
+                          {nameInfo(t)}
+                          {t.student_age != null && <span style={{ fontWeight: 400, color: 'var(--dp-ink-faint)' }}> · {t.student_age}y</span>}
+                        </td>
+                        <td style={{ fontSize: 13, width: '18%' }}>{t.guardian_name || '—'}<div style={{ fontSize: 12.5, color: 'var(--dp-ink-faint)' }}>{t.guardian_phone || ''}</div></td>
+                        <td style={{ fontSize: 12.5, whiteSpace: 'nowrap', width: '18%' }}>{t.date} · {t.class_name || '—'}<div style={{ fontSize: 12.5, color: 'var(--dp-ink-faint)' }}>{daysAgo(t.date)}</div></td>
+                        <td>
+                          {k === 'check' ? (
+                            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                              <button className="dp-btn" style={{ padding: '3px 8px', fontSize: 12 }} onClick={() => setStatus(t.id, 'Attended')}><Check size={12} /> Came</button>
+                              <button className="dp-btn" style={{ padding: '3px 8px', fontSize: 12 }} onClick={() => setStatus(t.id, 'No-show')}>No-show</button>
+                            </div>
+                          ) : (
+                            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
+                              {t.guardian_email && (
+                                <button className="dp-btn" style={{ padding: '3px 8px', fontSize: 12 }} onClick={() => openFollowEmail(t, k === 'rebook')}><Mail size={12} /> Email</button>
+                              )}
+                              {t.guardian_phone && (
+                                <button className="dp-btn" style={{ padding: '3px 8px', fontSize: 12 }} title="Copy the message to text from the dojang phone" onClick={() => (k === 'rebook' ? openRebookText(t) : openFollowText(t))}>
+                                  <MessageSquare size={12} /> Text
+                                </button>
+                              )}
+                              {!t.guardian_email && !t.guardian_phone && <span style={{ fontSize: 12, color: 'var(--dp-ink-faint)' }}>No contact</span>}
+                              {t.followup_sent_at && <span style={{ fontSize: 12.5, color: 'var(--dp-success)' }}>Sent ✓ {t.followup_sent_at.slice(5, 10).replace('-', '/')}</span>}
+                            </div>
                           )}
-                          {t.guardian_phone && (
-                            <button className="dp-btn" style={{ padding: '3px 8px', fontSize: 12 }} title="Copy the follow-up to text from the dojang phone" onClick={() => openFollowText(t)}>
-                              <MessageSquare size={12} /> Text
-                            </button>
+                        </td>
+                        <td>
+                          {k !== 'check' && (
+                            <div style={{ display: 'flex', gap: 4, justifyContent: 'flex-end' }}>
+                              {k === 'join'
+                                ? <button className="dp-btn" style={{ padding: '3px 8px', fontSize: 12 }} title="They said yes — open Enrollment with their details" onClick={() => convertToRegistration(t)}><UserPlus size={12} /> Sign up</button>
+                                : <button className="dp-btn" style={{ padding: '3px 8px', fontSize: 12 }} title="Book a new trial date for this child" onClick={() => openRebook(t)}><CalendarPlus size={12} /> Book new trial</button>}
+                              <button className="dp-btn" style={{ padding: '3px 8px', fontSize: 12 }} title="Not interested — take off this list" onClick={() => setStatus(t.id, 'Not joining')}>Not joining</button>
+                            </div>
                           )}
-                          {!t.guardian_email && !t.guardian_phone && <span style={{ fontSize: 12, color: 'var(--dp-ink-faint)' }}>No contact</span>}
-                          {t.followup_sent_at && <span style={{ fontSize: 12.5, color: 'var(--dp-success)' }}>Sent ✓ {t.followup_sent_at.slice(5, 10).replace('-', '/')}</span>}
-                        </div>
-                      </td>
-                      <td>
-                        <div style={{ display: 'flex', gap: 4 }}>
-                          <button className="dp-btn" style={{ padding: '3px 8px', fontSize: 12 }} onClick={() => convertToRegistration(t)}>To Enrollment</button>
-                          <button className="dp-btn" style={{ padding: '3px 8px', fontSize: 12 }} title="Not interested — take off this list" onClick={() => setStatus(t.id, 'Not joining')}>Not joining</button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
-          )}
+          ))}
         </div>
       )}
 

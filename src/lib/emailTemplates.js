@@ -114,3 +114,22 @@ ${v.business}`;
   const text = `Hi ${guardian}, this is Master Daisy from ${v.business}. Thank you for bringing ${v.student} to the trial class! We hope ${v.student} had fun. If ${v.student} would like to keep training, we would love to have ${v.student} join us${cls}. Register online: ${joinLink} (paper forms at the Dojang too). We also have a few options to make getting started easier (free uniform, KidSport help) — just ask if you're interested!`;
   return { subject, message, text };
 }
+
+// Follow-up for a family who booked a trial but didn't come: offer a new date.
+export function trialRebook(t, settings, trialLink) {
+  const v = tryoutVars(t, settings);
+  const guardian = first(t.guardian_name) || 'there';
+  const subject = `${v.student}'s free trial class — would you like a new date?`;
+  const message = `Hi ${guardian},
+
+We missed ${v.student} at the free trial class at ${v.business}. No problem at all — things come up!
+
+If ${v.student} would still like to try taekwondo, you can pick a new date here:
+${trialLink}
+Or just reply to this email${v.phone ? ` or call us at ${v.phone}` : ''} and we will book it for you.
+
+Master Daisy
+${v.business}`;
+  const text = `Hi ${guardian}, this is Master Daisy from ${v.business}. We missed ${v.student} at the free trial class — no problem, things come up! If ${v.student} would still like to try taekwondo, pick a new date here: ${trialLink} or just text us back and we'll book it for you.`;
+  return { subject, message, text };
+}

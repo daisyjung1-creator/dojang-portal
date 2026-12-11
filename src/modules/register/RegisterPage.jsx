@@ -49,7 +49,9 @@ const sectionLabel = { fontSize: 'var(--dp-text-title)', fontWeight: 700, color:
 
 // The family's inquiry (same email or phone) is marked Enrolled once they're in.
 const digits = (v) => String(v || '').replace(/\D/g, '').slice(-10);
-async function closeMatchingLeads(fam, student) {
+async function closeMatchingLeads(fam, student, leadId = null) {
+  // The inquiry this sign-up came from (trial follow-up → Sign up).
+  if (leadId) await supabase.from('leads').update({ status: 'Enrolled', linked_student_id: student?.id || null }).eq('id', leadId).neq('status', 'Enrolled');
   const emails = String(fam.guardian_email || '').toLowerCase().split(/[,;\s]+/).filter(Boolean);
   const phone = digits(fam.guardian_phone);
   if (!emails.length && phone.length < 7) return;
@@ -60,6 +62,7 @@ async function closeMatchingLeads(fam, student) {
 
 export default function RegisterPage() {
   const [family, setFamily] = useState(emptyFamily());
+  const [draftLeadId, setDraftLeadId] = useState(null); // inquiry to mark Enrolled on save
   const [kids, setKids] = useState([emptyChild()]);
   const [formError, setFormError] = useState('');
   const [success, setSuccess] = useState('');
@@ -144,6 +147,7 @@ export default function RegisterPage() {
     const draft = sessionStorage.getItem('registerDraft');
     if (draft) {
       const d = JSON.parse(draft);
+      setDraftLeadId(d.lead_id || null);
       setFamily((f) => ({ ...f, guardian_name: d.guardian_name || '', guardian_phone: d.guardian_phone || '', guardian_email: d.guardian_email || '', address: d.address || '' }));
       if (Array.isArray(d.kids) && d.kids.length) setKids(d.kids.map((k) => ({ ...emptyChild(), name: k.name || '', class_name: k.class_name || '', dob: k.dob || '' })));
       else setKids([{ ...emptyChild(), name: d.name || '', class_name: d.class_name || '', dob: d.dob || '' }]);
@@ -272,7 +276,8 @@ export default function RegisterPage() {
         cardNote = cardErr ? ` The saved card could not be moved to the family (${cardErr.message}).` : ` Saved card (${k.type || 'card'} ending ${k.last4 || '····'}) is now on the family for automatic tuition.`;
       }
     }
-    await closeMatchingLeads(fam, created[0]);
+    await closeMatchingLeads(fam, created[0], draftLeadId);
+    setDraftLeadId(null);
     if (fromOnline) {
       await supabase.from('registrations').update({ status: 'approved', student_ids: created.map((c) => c.id), handled_at: new Date().toISOString() }).eq('id', fromOnline.id);
       setFromOnline(null);
@@ -347,7 +352,7 @@ Master Daisy`,
               {fromOnline.family && <> Matched existing family <b>{fromOnline.family}</b> by email.</>}
               {fromOnline.card && <> Card saved online: <b>{fromOnline.card.type || 'Card'} ending {fromOnline.card.last4}</b> — it moves to the family when you Register.</>}
             </span>
-            <button className="dp-btn" style={{ padding: '2px 8px', fontSize: 12 }} onClick={() => { setFromOnline(null); setFamily(emptyFamily()); setKids([emptyChild()]); }}>Clear</button>
+            <button className="dp-btn" style={{ padding: '2px 8px', fontSize: 12 }} onClick={() => { setFromOnline(null); setDraftLeadId(null); setFamily(emptyFamily()); setKids([emptyChild()]); }}>Clear</button>
           </div>
         )}
         {success && (
