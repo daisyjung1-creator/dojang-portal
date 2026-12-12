@@ -135,6 +135,7 @@ const addDays = (iso, n) => {
   d.setDate(d.getDate() + n);
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 };
+const daysBetween = (a, b) => Math.round((new Date(b + 'T00:00:00') - new Date(a + 'T00:00:00')) / 86400000);
 function monthRange(offset = -1) {
   const d = new Date();
   const m = new Date(d.getFullYear(), d.getMonth() + offset, 1);
@@ -228,80 +229,103 @@ export default function PayrollPage() {
 
 // ── Run payroll ──────────────────────────────────────────────────────────────
 function RunPayroll({ employees, slips, onSaved, onError }) {
-  // A run is either Monthly (the whole month worked, paid on the 1st of the
-  // next month) or Bi-weekly (14 days in a row, following on from the last
-  // bi-weekly payslip). Only staff on that pay type are shown in the run.
-  const staff = employees.filter((e) => e.active !== false);
-  const typeOf = (e) => (e.pay_type === 'Bi-weekly' ? 'Bi-weekly' : 'Monthly');
-  const biCount = staff.filter((e) => typeOf(e) === 'Bi-weekly').length;
-  const usualType = biCount > 0 && biCount >= staff.length - biCount ? 'Bi-weekly' : 'Monthly';
-  const [picked, setRunType] = useState(null);
-  const runType = picked || usualType;
-  const biweekly = runType === 'Bi-weekly';
-  const active = staff.filter((e) => typeOf(e) === runType);
-  const otherCount = staff.length - active.length;
-
-  // Monthly
+  // One run per month worked. Monthly staff get one line (the whole month,
+  // paid on the 1st of the next month). Bi-weekly staff get one line per
+  // 2-week pay period that ends in that month (usually 2, sometimes 3).
   const [month, setMonth] = useState(monthRange(-1).from.slice(0, 7));
   const [y, m] = month.split('-').map(Number);
+  const from = `${month}-01`;
+  const to = `${month}-${pad(new Date(y, m, 0).getDate())}`;
+  const defaultPay = m === 12 ? `${y + 1}-01-01` : `${y}-${pad(m + 1)}-01`;
+  const [payOverride, setPayOverride] = useState({});
+  const payDate = payOverride['month:' + month] || defaultPay;
+  const setPayDate = (d) => setPayOverride((o) => ({ ...o, ['month:' + month]: d }));
   const shiftMonth = (n) => {
     const d = new Date(y, m - 1 + n, 1);
     setMonth(`${d.getFullYear()}-${pad(d.getMonth() + 1)}`);
   };
-
-  // Bi-weekly: next period after the last bi-weekly payslip; the first time,
-  // the two weeks ending last Saturday. Pay day keeps the same gap after the
-  // period end as last time (first time: the Friday after).
-  const lastBi = useMemo(
-    () => slips.filter((s) => s.pay_type === 'Bi-weekly' && s.period_end).sort((a, b) => (a.period_end < b.period_end ? 1 : -1))[0],
-    [slips]
-  );
-  const firstBiStart = () => {
-    if (lastBi) return addDays(lastBi.period_end, 1);
-    const t = new Date();
-    const back = ((t.getDay() + 1) % 7) || 7; // days back to the last Saturday
-    return addDays(localISO(t), -back - 13);
-  };
-  const [biStart, setBiStart] = useState(firstBiStart);
-  useEffect(() => { setBiStart(firstBiStart()); }, [lastBi?.period_end]);
-  const payGap = lastBi && lastBi.pay_date ? Math.round((new Date(lastBi.pay_date + 'T00:00:00') - new Date(lastBi.period_end + 'T00:00:00')) / 86400000) : 6;
-
-  const from = biweekly ? biStart : `${month}-01`;
-  const to = biweekly ? addDays(biStart, 13) : `${month}-${pad(new Date(y, m, 0).getDate())}`;
-  const defaultPay = biweekly ? addDays(to, payGap) : m === 12 ? `${y + 1}-01-01` : `${y}-${pad(m + 1)}-01`;
-  const [payOverride, setPayOverride] = useState({});
-  const payDate = payOverride[runType + from] || defaultPay;
-  const setPayDate = (d) => setPayOverride((o) => ({ ...o, [runType + from]: d }));
-  const shift = (n) => (biweekly ? setBiStart(addDays(biStart, 14 * n)) : shiftMonth(n));
-  const short = (d) => new Date(d + 'T00:00:00').toLocaleDateString('en-CA', { month: 'short', day: 'numeric' });
-  const periodLabel = biweekly
-    ? `${short(from)} – ${short(to)}, ${to.slice(0, 4)}`
-    : new Date(y, m - 1, 1).toLocaleDateString('en-CA', { month: 'long', year: 'numeric' });
+  const monthLabel = new Date(y, m - 1, 1).toLocaleDateString('en-CA', { month: 'long', year: 'numeric' });
   const [rows, setRows] = useState({});
   const [open, setOpen] = useState({});
   const [saving, setSaving] = useState(false);
   const [sendEmail, setSendEmail] = useState(true);
+  const active = employees.filter((e) => e.active !== false);
+  const isBi = (e) => e.pay_type === 'Bi-weekly';
+  const hasBi = active.some(isBi);
+
+  // Bi-weekly schedule: periods are 14 days and end on the same weekday,
+  // lined up with the last bi-weekly payslip (first time: last Saturday).
+  // Pay day keeps the same gap after the period end (first time: 6 days,
+  // the Friday after).
+  const lastBi = useMemo(
+    () => slips.filter((s) => s.pay_type === 'Bi-weekly' && s.period_end).sort((a, b) => (a.period_end < b.period_end ? 1 : -1))[0],
+    [slips]
+  );
+  const suggestedEnd = () => {
+    if (lastBi) return lastBi.period_end;
+    const t = new Date();
+    return addDays(localISO(t), -(((t.getDay() + 1) % 7) || 7));
+  };
+  const [biEnd, setBiEnd] = useState(suggestedEnd);
+  useEffect(() => { setBiEnd(suggestedEnd()); }, [lastBi?.period_end]);
+  const payGap = lastBi && lastBi.pay_date ? daysBetween(lastBi.period_end, lastBi.pay_date) : 6;
+  const biPeriods = useMemo(() => {
+    const out = [];
+    let end = addDays(biEnd, 14 * Math.ceil(daysBetween(biEnd, from) / 14));
+    for (; end <= to; end = addDays(end, 14)) out.push({ from: addDays(end, -13), to: end });
+    return out;
+  }, [biEnd, from, to]);
+  const short = (d) => new Date(d + 'T00:00:00').toLocaleDateString('en-CA', { month: 'short', day: 'numeric' });
+
+  // One line per payslip this run will make.
+  const lines = active.flatMap((e) =>
+    isBi(e)
+      ? biPeriods.map((p, i) => {
+          const key = `${e.id}|${p.to}`;
+          return { key, e, from: p.from, to: p.to, payDate: payOverride[key] || addDays(p.to, payGap), bi: true, n: i + 1, of: biPeriods.length };
+        })
+      : [{ key: e.id, e, from, to, payDate, bi: false }]
+  );
 
   // Paid hours from Staff Clock → Pay Hours (clock times trimmed to the
-  // schedule) for staff linked to a Staff Clock name. null = still loading.
-  const [clock, setClock] = useState(null);
+  // schedule) for staff linked to a Staff Clock name, per pay period.
+  // clock[range] = null while loading.
+  const ranges = [...new Set(lines.map((l) => `${l.from}|${l.to}`))];
+  const rangesKey = ranges.sort().join(',');
+  const [clock, setClock] = useState({});
   useEffect(() => {
     let live = true;
-    setClock(null);
-    loadPayHours(from, to).then((d) => live && setClock(d)).catch(() => live && setClock({}));
+    ranges.forEach((rg) => {
+      if (clock[rg] !== undefined) return;
+      setClock((c) => ({ ...c, [rg]: null }));
+      const [a, b] = rg.split('|');
+      loadPayHours(a, b).then((d) => live && setClock((c) => ({ ...c, [rg]: d }))).catch(() => live && setClock((c) => ({ ...c, [rg]: {} })));
+    });
     return () => { live = false; };
-  }, [from]);
-  const clockMins = (e) => (e.attendance_employee_id && clock ? clock[e.attendance_employee_id]?.total ?? 0 : null);
+  }, [rangesKey]);
+  const clockMins = (l) => {
+    const d = clock[`${l.from}|${l.to}`];
+    return l.e.attendance_employee_id && d ? d[l.e.attendance_employee_id]?.total ?? 0 : null;
+  };
+  const clockReady = ranges.every((rg) => clock[rg]);
 
   // Hours start from Staff Clock's Pay Hours and can still be typed over.
   // Everyone with an hourly rate starts ticked.
+  const linesKey = lines.map((l) => l.key + '@' + l.payDate).join(',');
   useEffect(() => {
-    setRows(() => {
+    setRows((prev) => {
       const next = {};
-      active.forEach((e) => {
-        const done = slips.find((x) => x.employee_id === e.id && x.pay_date === payDate);
+      lines.forEach((l) => {
+        const e = l.e;
+        // Keep what was typed on a line unless its pay date changed.
+        if (prev[l.key]?._touched && prev[l.key]._pd === l.payDate) {
+          next[l.key] = prev[l.key];
+          return;
+        }
+        const done = slips.find((x) => x.employee_id === e.id && x.pay_date === l.payDate);
         if (done) {
-          next[e.id] = {
+          next[l.key] = {
+            _pd: l.payDate,
             include: true,
             hours: Number(done.hours),
             rate: Number(done.rate),
@@ -316,9 +340,10 @@ function RunPayroll({ employees, slips, onSaved, onError }) {
           };
           return;
         }
-        next[e.id] = {
+        next[l.key] = {
+          _pd: l.payDate,
           include: !!e.hourly_rate,
-          hours: clockMins(e) ? hours2(clockMins(e) / 60).toFixed(2) : '',
+          hours: clockMins(l) ? hours2(clockMins(l) / 60).toFixed(2) : '',
           rate: e.hourly_rate ?? '',
           overtime_hours: 0,
           overtime_rate: e.hourly_rate ? Math.round(e.hourly_rate * 150) / 100 : 0,
@@ -332,31 +357,45 @@ function RunPayroll({ employees, slips, onSaved, onError }) {
       });
       return next;
     });
-  }, [employees, payDate, slips.length, clock, runType]);
+  }, [employees, linesKey, slips.length, clockReady]);
 
-  const calc = (e) => {
-    const r = rows[e.id];
-    if (!r) return null;
-    const ytd = ytdTotals(slips.filter((s) => s.pay_date !== payDate), e.id, payDate, { inclusive: false });
-    return calcPayslip({ ...r, pay_date: payDate, pay_type: e.pay_type, vacation_pct: e.vacation_pct ?? 4 }, ytd);
-  };
-  const set = (id, k, v) => setRows((x) => ({ ...x, [id]: { ...x[id], [k]: v } }));
-  const chosen = active.filter((e) => rows[e.id]?.include && parseHours(rows[e.id]?.hours) > 0);
-  const missingHours = active.filter((e) => rows[e.id]?.include && !(parseHours(rows[e.id]?.hours) > 0));
-  const existing = chosen.filter((e) => slips.some((s) => s.employee_id === e.id && s.pay_date === payDate));
+  // Work every line out in pay-date order, so a second pay in the same run
+  // counts the first one's CPP / EI toward the yearly maximum.
+  const runPays = new Set(lines.map((l) => `${l.e.id}|${l.payDate}`));
+  const others = slips.filter((s) => !runPays.has(`${s.employee_id}|${s.pay_date}`));
+  const calcs = {};
+  [...lines].sort((a, b) => (a.payDate < b.payDate ? -1 : 1)).forEach((l) => {
+    const r = rows[l.key];
+    if (!r) return;
+    const ytd = ytdTotals(others, l.e.id, l.payDate, { inclusive: false });
+    lines.forEach((o) => {
+      const c = calcs[o.key];
+      if (c && o.e.id === l.e.id && o.payDate < l.payDate && o.payDate.slice(0, 4) === l.payDate.slice(0, 4) && rows[o.key]?.include && parseHours(rows[o.key]?.hours) > 0) {
+        ytd.cpp += c.cpp;
+        ytd.ei += c.ei;
+      }
+    });
+    calcs[l.key] = calcPayslip({ ...r, pay_date: l.payDate, pay_type: l.e.pay_type, vacation_pct: l.e.vacation_pct ?? 4 }, ytd);
+  });
+  const calc = (l) => calcs[l.key] || null;
+  const set = (k, f, v) => setRows((x) => ({ ...x, [k]: { ...x[k], [f]: v, _touched: true } }));
+  const chosen = lines.filter((l) => rows[l.key]?.include && parseHours(rows[l.key]?.hours) > 0);
+  const missingHours = lines.filter((l) => rows[l.key]?.include && !(parseHours(rows[l.key]?.hours) > 0));
+  const existing = chosen.filter((l) => slips.some((s) => s.employee_id === l.e.id && s.pay_date === l.payDate));
+  const lineName = (l) => l.e.name.split(' ')[0] + (l.bi ? ` (${short(l.payDate)})` : '');
 
   async function save() {
     setSaving(true);
-    const out = chosen.map((e) => {
-      const r = rows[e.id];
-      const c = calc(e);
+    const out = chosen.map((l) => {
+      const r = rows[l.key];
+      const c = calc(l);
       return {
-        employee_id: e.id,
-        pay_date: payDate,
-        period_start: from,
-        period_end: to,
-        pay_type: e.pay_type,
-        payment_method: e.payment_method,
+        employee_id: l.e.id,
+        pay_date: l.payDate,
+        period_start: l.from,
+        period_end: l.to,
+        pay_type: l.e.pay_type,
+        payment_method: l.e.payment_method,
         hours: parseHours(r.hours),
         rate: Number(r.rate) || 0,
         overtime_hours: parseHours(r.overtime_hours),
@@ -383,69 +422,66 @@ function RunPayroll({ employees, slips, onSaved, onError }) {
   }
 
   const rates = ratesFor(payDate);
-  // What goes to CRA for this pay date: employee + employer CPP, EI (employer
-  // pays 1.4×) and income tax — due by the 15th of the month after pay day.
-  const remit = chosen.reduce(
-    (t, e) => {
-      const c = calc(e);
-      return { cpp: t.cpp + c.cpp, ei: t.ei + c.ei, tax: t.tax + c.tax, net: t.net + c.net, gross: t.gross + c.gross };
-    },
-    { cpp: 0, ei: 0, tax: 0, net: 0, gross: 0 }
-  );
+  // What goes to CRA: employee + employer CPP, EI (employer pays 1.4×) and
+  // income tax — due by the 15th of the month after pay day, so pays dated in
+  // different months are remitted separately.
   const r2 = (n) => Math.round(n * 100) / 100;
-  const remitTotal = r2(remit.cpp * 2 + remit.ei + r2(remit.ei * 1.4) + remit.tax);
-  const pd = new Date(payDate + 'T00:00:00');
-  const remitDue = new Date(pd.getFullYear(), pd.getMonth() + 1, 15);
+  const totals = chosen.reduce((t, l) => {
+    const c = calc(l);
+    return { net: t.net + c.net, gross: t.gross + c.gross };
+  }, { net: 0, gross: 0 });
+  const remits = Object.values(
+    chosen.reduce((g, l) => {
+      const c = calc(l);
+      const k = l.payDate.slice(0, 7);
+      const t = (g[k] ||= { month: k, cpp: 0, ei: 0, tax: 0 });
+      t.cpp += c.cpp;
+      t.ei += c.ei;
+      t.tax += c.tax;
+      return g;
+    }, {})
+  ).sort((a, b) => (a.month < b.month ? -1 : 1));
+  const remitDue = (k) => {
+    const [yy, mm] = k.split('-').map(Number);
+    return new Date(yy, mm, 15).toLocaleDateString('en-CA', { month: 'short', day: 'numeric', year: 'numeric' });
+  };
+  const years = [...new Set(lines.map((l) => l.payDate.slice(0, 4)))];
+  const missingYear = years.find((yr) => !PAYROLL_RATES[Number(yr)]);
   const inp = (w) => ({ width: w, padding: '4px 6px', fontSize: 13, textAlign: 'right' });
 
   return (
     <>
       <div style={{ ...styles.card, padding: 14, display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 12 }}>
         <div>
-          <div style={{ fontSize: 12.5, color: 'var(--dp-ink-soft)', marginBottom: 4 }}>Pay type</div>
-          <div style={{ display: 'flex', gap: 4 }}>
-            {['Bi-weekly', 'Monthly'].map((t) => (
-              <button key={t} className="dp-btn" style={runType === t ? { background: 'var(--dp-ink)', color: '#fff', borderColor: 'var(--dp-ink)' } : undefined} onClick={() => setRunType(t)}>{t}</button>
-            ))}
-          </div>
-        </div>
-        <div>
-          <div style={{ fontSize: 12.5, color: 'var(--dp-ink-soft)', marginBottom: 4 }}>{biweekly ? 'Pay period (2 weeks)' : 'Month worked'}</div>
+          <div style={{ fontSize: 12.5, color: 'var(--dp-ink-soft)', marginBottom: 4 }}>Month worked</div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <button className="dp-btn" style={{ padding: '6px 9px' }} aria-label={biweekly ? 'Previous pay period' : 'Previous month'} onClick={() => shift(-1)}><ChevronLeft size={15} /></button>
-            <div style={{ minWidth: 150, textAlign: 'center', fontSize: 16, fontWeight: 500 }}>{periodLabel}</div>
-            <button className="dp-btn" style={{ padding: '6px 9px' }} aria-label={biweekly ? 'Next pay period' : 'Next month'} onClick={() => shift(1)}><ChevronRight size={15} /></button>
+            <button className="dp-btn" style={{ padding: '6px 9px' }} aria-label="Previous month" onClick={() => shiftMonth(-1)}><ChevronLeft size={15} /></button>
+            <div style={{ minWidth: 150, textAlign: 'center', fontSize: 16, fontWeight: 500 }}>{monthLabel}</div>
+            <button className="dp-btn" style={{ padding: '6px 9px' }} aria-label="Next month" onClick={() => shiftMonth(1)}><ChevronRight size={15} /></button>
           </div>
         </div>
-        {biweekly && (
-          <div>
-            <div style={{ fontSize: 12.5, color: 'var(--dp-ink-soft)', marginBottom: 4 }}>Period starts</div>
-            <input type="date" className="dp-input" value={biStart} onChange={(e) => e.target.value && setBiStart(e.target.value)} />
-          </div>
-        )}
         <div>
-          <div style={{ fontSize: 12.5, color: 'var(--dp-ink-soft)', marginBottom: 4 }}>Pay date</div>
+          <div style={{ fontSize: 12.5, color: 'var(--dp-ink-soft)', marginBottom: 4 }}>{hasBi ? 'Pay date (monthly staff)' : 'Pay date'}</div>
           <input type="date" className="dp-input" value={payDate} onChange={(e) => e.target.value && setPayDate(e.target.value)} />
         </div>
+        {hasBi && (
+          <div>
+            <div style={{ fontSize: 12.5, color: 'var(--dp-ink-soft)', marginBottom: 4 }} title="Any day a 2-week pay period ends on. The others follow every 14 days.">Bi-weekly period ends on</div>
+            <input type="date" className="dp-input" value={biEnd} onChange={(e) => e.target.value && setBiEnd(e.target.value)} />
+          </div>
+        )}
         <span style={{ fontSize: 12, color: 'var(--dp-ink-faint)', marginBottom: 14, marginLeft: 'auto' }}>
           {String(payDate).slice(0, 4)}: CPP {rates.cppRate}% over ${rates.cppExemption.toLocaleString()}/yr · EI {rates.eiRate}% · vacation pay 4% · income tax federal + Alberta (basic TD1)
         </span>
       </div>
 
-      {!PAYROLL_RATES[Number(String(payDate).slice(0, 4))] && (
+      {missingYear && (
         <p style={{ background: 'var(--dp-warning-tint)', color: 'var(--dp-warning)', padding: '8px 12px', borderRadius: 6, fontSize: 13, margin: '0 0 12px', display: 'flex', gap: 8, alignItems: 'center' }}>
-          <AlertTriangle size={15} /> {String(payDate).slice(0, 4)} CPP / EI / tax rates haven’t been added yet — this uses {Math.max(...Object.keys(PAYROLL_RATES).map(Number))} rates. Check the amounts against CRA’s calculator.
-        </p>
-      )}
-      {otherCount > 0 && active.length > 0 && (
-        <p style={{ fontSize: 12.5, color: 'var(--dp-ink-soft)', margin: '0 0 10px' }}>
-          {otherCount} staff on {biweekly ? 'monthly' : 'bi-weekly'} pay {otherCount === 1 ? 'isn’t' : 'aren’t'} shown — switch Pay type above to pay them.
+          <AlertTriangle size={15} /> {missingYear} CPP / EI / tax rates haven’t been added yet — this uses {Math.max(...Object.keys(PAYROLL_RATES).map(Number))} rates. Check the amounts against CRA’s calculator.
         </p>
       )}
       {active.length === 0 ? (
-        <div style={{ ...styles.card, padding: 20, fontSize: 14, color: 'var(--dp-ink-soft)' }}>
-          {staff.length === 0 ? 'Add staff in “Staff & settings” first.' : `No staff are set to ${runType} pay. Change each person’s Pay type in “Staff & settings”, or switch Pay type above.`}
-        </div>
+        <div style={{ ...styles.card, padding: 20, fontSize: 14, color: 'var(--dp-ink-soft)' }}>Add staff in “Staff & settings” first.</div>
       ) : (
         <div style={styles.card}>
           <table className="dp-table">
@@ -465,48 +501,57 @@ function RunPayroll({ employees, slips, onSaved, onError }) {
               </tr>
             </thead>
             <tbody>
-              {active.map((e) => {
-                const r = rows[e.id];
-                const c = calc(e);
+              {lines.map((l) => {
+                const e = l.e;
+                const k = l.key;
+                const r = rows[k];
+                const c = calc(l);
+                const cm = clockMins(l);
                 return (
-                  <React.Fragment key={e.id}>
+                  <React.Fragment key={k}>
                     <tr className="dp-row" style={{ opacity: r?.include ? 1 : 0.55 }}>
-                      <td><input type="checkbox" aria-label={`Include ${e.name}`} checked={!!r?.include} onChange={(ev) => set(e.id, 'include', ev.target.checked)} /></td>
+                      <td><input type="checkbox" aria-label={`Include ${e.name}${l.bi ? ' ' + short(l.from) + ' – ' + short(l.to) : ''}`} checked={!!r?.include} onChange={(ev) => set(k, 'include', ev.target.checked)} /></td>
                       <td>
-                        <button onClick={() => setOpen((o) => ({ ...o, [e.id]: !o[e.id] }))} style={{ border: 'none', background: 'none', padding: 0, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: 500, fontSize: 13.5, color: 'var(--dp-ink)' }}>
-                          {open[e.id] ? <ChevronDown size={13} /> : <ChevronRight size={13} />} {e.name}
+                        <button onClick={() => setOpen((o) => ({ ...o, [k]: !o[k] }))} style={{ border: 'none', background: 'none', padding: 0, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: 500, fontSize: 13.5, color: 'var(--dp-ink)' }}>
+                          {open[k] ? <ChevronDown size={13} /> : <ChevronRight size={13} />} {e.name}{l.bi && <span style={{ fontWeight: 400, color: 'var(--dp-ink-soft)' }}>&nbsp;· pay {l.n} of {l.of}</span>}
                         </button>
                         <div style={{ fontSize: 12.5, color: 'var(--dp-ink-faint)', marginLeft: 17 }}>
                           {e.hourly_rate ? `${money(e.hourly_rate)}/h · ${e.payment_method}` : <span style={{ color: 'var(--dp-danger)' }}>no hourly rate</span>}
                         </div>
+                        {l.bi && (
+                          <div style={{ fontSize: 12.5, color: 'var(--dp-ink-soft)', marginLeft: 17, marginTop: 2, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                            {short(l.from)} – {short(l.to)} · paid
+                            <input type="date" className="dp-input" style={{ padding: '2px 4px', fontSize: 12.5 }} aria-label={`Pay date for ${e.name}, ${short(l.from)} – ${short(l.to)}`} value={l.payDate} onChange={(ev) => ev.target.value && setPayOverride((o) => ({ ...o, [k]: ev.target.value }))} />
+                          </div>
+                        )}
                       </td>
-                      <td style={{ textAlign: 'right' }}><input className="dp-input" style={inp(78)} inputMode="decimal" placeholder="0 or h:mm" title="Hours as a number (36.52) or hours:minutes (36:31)" value={r?.hours ?? ''} onChange={(ev) => set(e.id, 'hours', ev.target.value)} />
+                      <td style={{ textAlign: 'right' }}><input className="dp-input" style={inp(78)} inputMode="decimal" placeholder="0 or h:mm" title="Hours as a number (36.52) or hours:minutes (36:31)" value={r?.hours ?? ''} onChange={(ev) => set(k, 'hours', ev.target.value)} />
                         {String(r?.hours ?? '').includes(':') && <div style={{ fontSize: 12, color: 'var(--dp-ink-faint)' }}>= {parseHours(r.hours).toFixed(2)} h</div>}
-                        {clockMins(e) != null && (
-                          parseHours(r?.hours) === hours2(clockMins(e) / 60)
-                            ? <div style={{ fontSize: 12, color: 'var(--dp-success)' }}>From Staff Clock ({fmtHours(clockMins(e))})</div>
-                            : <button className="dp-btn" style={{ fontSize: 12, padding: '2px 6px', marginTop: 3 }} title="Paid hours from Staff Clock → Pay Hours" onClick={() => set(e.id, 'hours', hours2(clockMins(e) / 60).toFixed(2))}>Staff Clock: {fmtHours(clockMins(e))} = {hours2(clockMins(e) / 60).toFixed(2)} h</button>
+                        {cm != null && (
+                          parseHours(r?.hours) === hours2(cm / 60)
+                            ? <div style={{ fontSize: 12, color: 'var(--dp-success)' }}>From Staff Clock ({fmtHours(cm)})</div>
+                            : <button className="dp-btn" style={{ fontSize: 12, padding: '2px 6px', marginTop: 3 }} title="Paid hours from Staff Clock → Pay Hours" onClick={() => set(k, 'hours', hours2(cm / 60).toFixed(2))}>Staff Clock: {fmtHours(cm)} = {hours2(cm / 60).toFixed(2)} h</button>
                         )}</td>
-                      <td style={{ textAlign: 'right' }}><input className="dp-input" style={inp(62)} type="number" step="0.01" value={r?.rate ?? ''} onChange={(ev) => set(e.id, 'rate', ev.target.value)} /></td>
+                      <td style={{ textAlign: 'right' }}><input className="dp-input" style={inp(62)} type="number" step="0.01" value={r?.rate ?? ''} onChange={(ev) => set(k, 'rate', ev.target.value)} /></td>
                       <td style={{ textAlign: 'right' }}>{c ? money(c.vacation_pay) : ''}</td>
-                      <td style={{ textAlign: 'right' }}><input className="dp-input" style={inp(70)} type="number" step="0.01" value={r?.bonus ?? ''} onChange={(ev) => set(e.id, 'bonus', ev.target.value)} /></td>
+                      <td style={{ textAlign: 'right' }}><input className="dp-input" style={inp(70)} type="number" step="0.01" value={r?.bonus ?? ''} onChange={(ev) => set(k, 'bonus', ev.target.value)} /></td>
                       <td style={{ textAlign: 'right' }}>{c ? money(c.gross) : ''}</td>
                       <td style={{ textAlign: 'right' }}>{c ? money(c.cpp) : ''}</td>
                       <td style={{ textAlign: 'right' }}>{c ? money(c.ei) : ''}</td>
-                      <td style={{ textAlign: 'right' }}><input className="dp-input" style={inp(62)} type="number" step="0.01" title="Worked out automatically (federal + Alberta). Type an amount to use your own." placeholder={c ? c.tax.toFixed(2) : 'auto'} value={r?.tax ?? ''} onChange={(ev) => set(e.id, 'tax', ev.target.value)} /></td>
+                      <td style={{ textAlign: 'right' }}><input className="dp-input" style={inp(62)} type="number" step="0.01" title="Worked out automatically (federal + Alberta). Type an amount to use your own." placeholder={c ? c.tax.toFixed(2) : 'auto'} value={r?.tax ?? ''} onChange={(ev) => set(k, 'tax', ev.target.value)} /></td>
                       <td style={{ textAlign: 'right', fontWeight: 500 }}>{c ? money(c.net) : ''}</td>
                     </tr>
-                    {open[e.id] && r && (
+                    {open[k] && r && (
                       <tr>
                         <td></td>
                         <td colSpan={10} style={{ background: 'var(--dp-canvas)' }}>
                           <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', fontSize: 12.5, alignItems: 'center', marginBottom: 8 }}>
-                            <label>Overtime hrs <input className="dp-input" style={inp(60)} inputMode="decimal" value={r.overtime_hours} onChange={(ev) => set(e.id, 'overtime_hours', ev.target.value)} /></label>
-                            <label>OT rate <input className="dp-input" style={inp(60)} type="number" step="0.01" value={r.overtime_rate} onChange={(ev) => set(e.id, 'overtime_rate', ev.target.value)} /></label>
-                            <label>Sick pay <input className="dp-input" style={inp(70)} type="number" step="0.01" value={r.sick_pay} onChange={(ev) => set(e.id, 'sick_pay', ev.target.value)} /></label>
-                            <label>Expenses <input className="dp-input" style={inp(70)} type="number" step="0.01" value={r.expenses} onChange={(ev) => set(e.id, 'expenses', ev.target.value)} /></label>
-                            <label>Other deductions <input className="dp-input" style={inp(70)} type="number" step="0.01" value={r.other_deductions} onChange={(ev) => set(e.id, 'other_deductions', ev.target.value)} /></label>
-                            <label style={{ flex: 1, minWidth: 200 }}>Note on payslip <input className="dp-input" style={{ width: '100%', padding: '4px 6px', fontSize: 13 }} value={r.notes} onChange={(ev) => set(e.id, 'notes', ev.target.value)} /></label>
+                            <label>Overtime hrs <input className="dp-input" style={inp(60)} inputMode="decimal" value={r.overtime_hours} onChange={(ev) => set(k, 'overtime_hours', ev.target.value)} /></label>
+                            <label>OT rate <input className="dp-input" style={inp(60)} type="number" step="0.01" value={r.overtime_rate} onChange={(ev) => set(k, 'overtime_rate', ev.target.value)} /></label>
+                            <label>Sick pay <input className="dp-input" style={inp(70)} type="number" step="0.01" value={r.sick_pay} onChange={(ev) => set(k, 'sick_pay', ev.target.value)} /></label>
+                            <label>Expenses <input className="dp-input" style={inp(70)} type="number" step="0.01" value={r.expenses} onChange={(ev) => set(k, 'expenses', ev.target.value)} /></label>
+                            <label>Other deductions <input className="dp-input" style={inp(70)} type="number" step="0.01" value={r.other_deductions} onChange={(ev) => set(k, 'other_deductions', ev.target.value)} /></label>
+                            <label style={{ flex: 1, minWidth: 200 }}>Note on payslip <input className="dp-input" style={{ width: '100%', padding: '4px 6px', fontSize: 13 }} value={r.notes} onChange={(ev) => set(k, 'notes', ev.target.value)} /></label>
                           </div>
                         </td>
                       </tr>
@@ -518,21 +563,23 @@ function RunPayroll({ employees, slips, onSaved, onError }) {
           </table>
           {chosen.length > 0 && (
             <div style={{ padding: '10px 14px', borderTop: '1px solid #EDEAE0', background: 'var(--dp-canvas)', fontSize: 12.5, color: 'var(--dp-ink-soft)', display: 'flex', gap: 18, flexWrap: 'wrap' }}>
-              <span>Total gross <b style={{ fontWeight: 500, color: 'var(--dp-ink)' }}>{money(remit.gross)}</b></span>
-              <span>Total net pay <b style={{ fontWeight: 500, color: 'var(--dp-ink)' }}>{money(remit.net)}</b></span>
-              <span title={`CPP ${money(remit.cpp)} × 2 + EI ${money(remit.ei)} + employer EI ${money(remit.ei * 1.4)} + tax ${money(remit.tax)}`}>
-                {biweekly ? 'CRA remittance for this pay' : 'CRA remittance'} <b style={{ fontWeight: 500, color: 'var(--dp-ink)' }}>{money(remitTotal)}</b>{biweekly ? ' (add to other pays dated the same month)' : ''} due {remitDue.toLocaleDateString('en-CA', { month: 'short', day: 'numeric', year: 'numeric' })}
-                <span style={{ color: 'var(--dp-ink-faint)' }}> (CPP {money(remit.cpp * 2)} · EI {money(remit.ei + r2(remit.ei * 1.4))} · tax {money(remit.tax)})</span>
-              </span>
+              <span>Total gross <b style={{ fontWeight: 500, color: 'var(--dp-ink)' }}>{money(totals.gross)}</b></span>
+              <span>Total net pay <b style={{ fontWeight: 500, color: 'var(--dp-ink)' }}>{money(totals.net)}</b></span>
+              {remits.map((t) => (
+                <span key={t.month} title={`CPP ${money(t.cpp)} × 2 + EI ${money(t.ei)} + employer EI ${money(t.ei * 1.4)} + tax ${money(t.tax)}`}>
+                  CRA remittance{remits.length > 1 ? ` (pays dated ${new Date(t.month + '-01T00:00:00').toLocaleDateString('en-CA', { month: 'short' })})` : ''} <b style={{ fontWeight: 500, color: 'var(--dp-ink)' }}>{money(r2(t.cpp * 2 + t.ei + r2(t.ei * 1.4) + t.tax))}</b> due {remitDue(t.month)}
+                  <span style={{ color: 'var(--dp-ink-faint)' }}> (CPP {money(t.cpp * 2)} · EI {money(t.ei + r2(t.ei * 1.4))} · tax {money(t.tax)})</span>
+                </span>
+              ))}
             </div>
           )}
           <div style={{ padding: '12px 14px', borderTop: '1px solid #EDEAE0', display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
             {missingHours.length > 0 && (
-              <span style={{ fontSize: 12.5, color: 'var(--dp-ink-soft)' }}>Enter hours for {missingHours.map((e) => e.name.split(' ')[0]).join(', ')}.</span>
+              <span style={{ fontSize: 12.5, color: 'var(--dp-ink-soft)' }}>Enter hours for {missingHours.map(lineName).join(', ')}.</span>
             )}
             {existing.length > 0 && (
               <span style={{ fontSize: 12.5, color: 'var(--dp-warning)', display: 'flex', gap: 6, alignItems: 'center' }}>
-                <AlertTriangle size={14} /> {existing.map((e) => e.name.split(' ')[0]).join(', ')} already {existing.length === 1 ? 'has a payslip' : 'have payslips'} for {formatDate(payDate)} — saving replaces {existing.length === 1 ? 'it' : 'them'}.
+                <AlertTriangle size={14} /> {existing.map(lineName).join(', ')} already {existing.length === 1 ? 'has a payslip' : 'have payslips'} for {existing.length === 1 ? formatDate(existing[0].payDate) : 'these pay dates'} — saving replaces {existing.length === 1 ? 'it' : 'them'}.
               </span>
             )}
             <label style={{ marginLeft: 'auto', display: 'flex', gap: 6, alignItems: 'center', fontSize: 13 }}>
