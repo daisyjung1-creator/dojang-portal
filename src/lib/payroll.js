@@ -1,6 +1,7 @@
 // Payroll maths for the payslip (same results as the old payslip spreadsheet):
 //   standard pay = hours × rate, vacation pay = 4% of wages,
-//   CPP = (pensionable pay − basic exemption for the period) × 5.95%,
+//   CPP = (pensionable pay − basic exemption for the period) × CPP rate
+//         (5.95% to 2026, 5.75% from 2027),
 //   EI = insurable pay × EI rate — both stopping at the yearly maximum.
 // Income tax (federal + Alberta) follows CRA's payroll formulas (T4127) with
 // the basic TD1 / TD1AB claim amounts; it can still be typed in by hand.
@@ -15,6 +16,14 @@ export const PAYROLL_RATES = {
     cppBaseMax: 3519.45,
     fed: { brackets: [[0, 0.14], [58523, 0.205], [117045, 0.26], [181440, 0.29], [258482, 0.33]], bpa: 16452, bpaMin: 14829, bpaFrom: 181440, bpaTo: 258482, cea: 1501, low: 0.14 },
     ab: { brackets: [[0, 0.08], [61200, 0.1], [154259, 0.12], [185111, 0.13], [246813, 0.14], [370220, 0.15]], bpa: 22769, low: 0.08, k5Base: 4896 },
+  },
+  2027: {
+    // T4127 (124th ed., Jan 2027): base CPP rate cut from 4.95% to 4.75%
+    // (total 5.75%); EI per ESDC (1.64%, max insurable 70,800).
+    cppRate: 5.75, cppBaseRate: 4.75, cppExemption: 3500, cppMax: 4209.0, eiRate: 1.64, eiMax: 1161.12,
+    cppBaseMax: 3477.0,
+    fed: { brackets: [[0, 0.14], [60044, 0.205], [120088, 0.26], [186157, 0.29], [265203, 0.33]], bpa: 16879, bpaMin: 15214, bpaFrom: 186157, bpaTo: 265203, cea: 1540, low: 0.14 },
+    ab: { brackets: [[0, 0.08], [62424, 0.1], [157344, 0.12], [188813, 0.13], [251750, 0.14], [377625, 0.15]], bpa: 23225, low: 0.08, k5Base: 4993.92 },
   },
 };
 
@@ -60,7 +69,8 @@ export function incomeTax({ pay, cpp, ei, periods = 12, payDate }) {
   const f5a = cpp * (0.01 / (r.cppRate / 100)); // enhanced CPP is a deduction
   const A = Math.max(P * (pay - f5a), 0);
   if (A <= 0) return 0;
-  const cppCredit = Math.min(P * cpp * (0.0495 / (r.cppRate / 100)), r.cppBaseMax);
+  // Only the base part of CPP gets the credit (4.95% before 2027).
+  const cppCredit = Math.min(P * cpp * ((r.cppBaseRate ?? 4.95) / 100 / (r.cppRate / 100)), r.cppBaseMax);
   const eiCredit = Math.min(P * ei, r.eiMax);
   // Federal
   const f = r.fed;
