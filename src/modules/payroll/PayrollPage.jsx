@@ -130,6 +130,11 @@ function downloadBackup(slips, employees, settings) {
 const emailNote = ({ sent, skipped }) => `${sent} payslip${sent === 1 ? '' : 's'} emailed (PDF attached).${skipped.length ? ' No email on file: ' + skipped.join(', ') + '.' : ''}`;
 
 const pad = (n) => String(n).padStart(2, '0');
+const addDays = (iso, n) => {
+  const d = new Date(iso + 'T00:00:00');
+  d.setDate(d.getDate() + n);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
 function monthRange(offset = -1) {
   const d = new Date();
   const m = new Date(d.getFullYear(), d.getMonth() + offset, 1);
@@ -223,26 +228,59 @@ export default function PayrollPage() {
 
 // ── Run payroll ──────────────────────────────────────────────────────────────
 function RunPayroll({ employees, slips, onSaved, onError }) {
-  // One run per month: pick the month worked; the period is that whole month
-  // and pay day defaults to the 1st of the next month.
+  // A run is either Monthly (the whole month worked, paid on the 1st of the
+  // next month) or Bi-weekly (14 days in a row, following on from the last
+  // bi-weekly payslip). Only staff on that pay type are shown in the run.
+  const staff = employees.filter((e) => e.active !== false);
+  const typeOf = (e) => (e.pay_type === 'Bi-weekly' ? 'Bi-weekly' : 'Monthly');
+  const biCount = staff.filter((e) => typeOf(e) === 'Bi-weekly').length;
+  const usualType = biCount > 0 && biCount >= staff.length - biCount ? 'Bi-weekly' : 'Monthly';
+  const [picked, setRunType] = useState(null);
+  const runType = picked || usualType;
+  const biweekly = runType === 'Bi-weekly';
+  const active = staff.filter((e) => typeOf(e) === runType);
+  const otherCount = staff.length - active.length;
+
+  // Monthly
   const [month, setMonth] = useState(monthRange(-1).from.slice(0, 7));
   const [y, m] = month.split('-').map(Number);
-  const from = `${month}-01`;
-  const to = `${month}-${pad(new Date(y, m, 0).getDate())}`;
-  const defaultPay = m === 12 ? `${y + 1}-01-01` : `${y}-${pad(m + 1)}-01`;
-  const [payOverride, setPayOverride] = useState({});
-  const payDate = payOverride[month] || defaultPay;
-  const setPayDate = (d) => setPayOverride((o) => ({ ...o, [month]: d }));
   const shiftMonth = (n) => {
     const d = new Date(y, m - 1 + n, 1);
     setMonth(`${d.getFullYear()}-${pad(d.getMonth() + 1)}`);
   };
-  const monthLabel = new Date(y, m - 1, 1).toLocaleDateString('en-CA', { month: 'long', year: 'numeric' });
+
+  // Bi-weekly: next period after the last bi-weekly payslip; the first time,
+  // the two weeks ending last Saturday. Pay day keeps the same gap after the
+  // period end as last time (first time: the Friday after).
+  const lastBi = useMemo(
+    () => slips.filter((s) => s.pay_type === 'Bi-weekly' && s.period_end).sort((a, b) => (a.period_end < b.period_end ? 1 : -1))[0],
+    [slips]
+  );
+  const firstBiStart = () => {
+    if (lastBi) return addDays(lastBi.period_end, 1);
+    const t = new Date();
+    const back = ((t.getDay() + 1) % 7) || 7; // days back to the last Saturday
+    return addDays(localISO(t), -back - 13);
+  };
+  const [biStart, setBiStart] = useState(firstBiStart);
+  useEffect(() => { setBiStart(firstBiStart()); }, [lastBi?.period_end]);
+  const payGap = lastBi && lastBi.pay_date ? Math.round((new Date(lastBi.pay_date + 'T00:00:00') - new Date(lastBi.period_end + 'T00:00:00')) / 86400000) : 6;
+
+  const from = biweekly ? biStart : `${month}-01`;
+  const to = biweekly ? addDays(biStart, 13) : `${month}-${pad(new Date(y, m, 0).getDate())}`;
+  const defaultPay = biweekly ? addDays(to, payGap) : m === 12 ? `${y + 1}-01-01` : `${y}-${pad(m + 1)}-01`;
+  const [payOverride, setPayOverride] = useState({});
+  const payDate = payOverride[runType + from] || defaultPay;
+  const setPayDate = (d) => setPayOverride((o) => ({ ...o, [runType + from]: d }));
+  const shift = (n) => (biweekly ? setBiStart(addDays(biStart, 14 * n)) : shiftMonth(n));
+  const short = (d) => new Date(d + 'T00:00:00').toLocaleDateString('en-CA', { month: 'short', day: 'numeric' });
+  const periodLabel = biweekly
+    ? `${short(from)} – ${short(to)}, ${to.slice(0, 4)}`
+    : new Date(y, m - 1, 1).toLocaleDateString('en-CA', { month: 'long', year: 'numeric' });
   const [rows, setRows] = useState({});
   const [open, setOpen] = useState({});
   const [saving, setSaving] = useState(false);
   const [sendEmail, setSendEmail] = useState(true);
-  const active = employees.filter((e) => e.active !== false);
 
   // Paid hours from Staff Clock → Pay Hours (clock times trimmed to the
   // schedule) for staff linked to a Staff Clock name. null = still loading.
@@ -294,7 +332,7 @@ function RunPayroll({ employees, slips, onSaved, onError }) {
       });
       return next;
     });
-  }, [employees, payDate, slips.length, clock]);
+  }, [employees, payDate, slips.length, clock, runType]);
 
   const calc = (e) => {
     const r = rows[e.id];
@@ -364,13 +402,27 @@ function RunPayroll({ employees, slips, onSaved, onError }) {
     <>
       <div style={{ ...styles.card, padding: 14, display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 12 }}>
         <div>
-          <div style={{ fontSize: 12.5, color: 'var(--dp-ink-soft)', marginBottom: 4 }}>Month worked</div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <button className="dp-btn" style={{ padding: '6px 9px' }} aria-label="Previous month" onClick={() => shiftMonth(-1)}><ChevronLeft size={15} /></button>
-            <div style={{ minWidth: 150, textAlign: 'center', fontSize: 16, fontWeight: 500 }}>{monthLabel}</div>
-            <button className="dp-btn" style={{ padding: '6px 9px' }} aria-label="Next month" onClick={() => shiftMonth(1)}><ChevronRight size={15} /></button>
+          <div style={{ fontSize: 12.5, color: 'var(--dp-ink-soft)', marginBottom: 4 }}>Pay type</div>
+          <div style={{ display: 'flex', gap: 4 }}>
+            {['Bi-weekly', 'Monthly'].map((t) => (
+              <button key={t} className="dp-btn" style={runType === t ? { background: 'var(--dp-ink)', color: '#fff', borderColor: 'var(--dp-ink)' } : undefined} onClick={() => setRunType(t)}>{t}</button>
+            ))}
           </div>
         </div>
+        <div>
+          <div style={{ fontSize: 12.5, color: 'var(--dp-ink-soft)', marginBottom: 4 }}>{biweekly ? 'Pay period (2 weeks)' : 'Month worked'}</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <button className="dp-btn" style={{ padding: '6px 9px' }} aria-label={biweekly ? 'Previous pay period' : 'Previous month'} onClick={() => shift(-1)}><ChevronLeft size={15} /></button>
+            <div style={{ minWidth: 150, textAlign: 'center', fontSize: 16, fontWeight: 500 }}>{periodLabel}</div>
+            <button className="dp-btn" style={{ padding: '6px 9px' }} aria-label={biweekly ? 'Next pay period' : 'Next month'} onClick={() => shift(1)}><ChevronRight size={15} /></button>
+          </div>
+        </div>
+        {biweekly && (
+          <div>
+            <div style={{ fontSize: 12.5, color: 'var(--dp-ink-soft)', marginBottom: 4 }}>Period starts</div>
+            <input type="date" className="dp-input" value={biStart} onChange={(e) => e.target.value && setBiStart(e.target.value)} />
+          </div>
+        )}
         <div>
           <div style={{ fontSize: 12.5, color: 'var(--dp-ink-soft)', marginBottom: 4 }}>Pay date</div>
           <input type="date" className="dp-input" value={payDate} onChange={(e) => e.target.value && setPayDate(e.target.value)} />
@@ -385,8 +437,15 @@ function RunPayroll({ employees, slips, onSaved, onError }) {
           <AlertTriangle size={15} /> {String(payDate).slice(0, 4)} CPP / EI / tax rates haven’t been added yet — this uses {Math.max(...Object.keys(PAYROLL_RATES).map(Number))} rates. Check the amounts against CRA’s calculator.
         </p>
       )}
+      {otherCount > 0 && active.length > 0 && (
+        <p style={{ fontSize: 12.5, color: 'var(--dp-ink-soft)', margin: '0 0 10px' }}>
+          {otherCount} staff on {biweekly ? 'monthly' : 'bi-weekly'} pay {otherCount === 1 ? 'isn’t' : 'aren’t'} shown — switch Pay type above to pay them.
+        </p>
+      )}
       {active.length === 0 ? (
-        <div style={{ ...styles.card, padding: 20, fontSize: 14, color: 'var(--dp-ink-soft)' }}>Add staff in “Staff & settings” first.</div>
+        <div style={{ ...styles.card, padding: 20, fontSize: 14, color: 'var(--dp-ink-soft)' }}>
+          {staff.length === 0 ? 'Add staff in “Staff & settings” first.' : `No staff are set to ${runType} pay. Change each person’s Pay type in “Staff & settings”, or switch Pay type above.`}
+        </div>
       ) : (
         <div style={styles.card}>
           <table className="dp-table">
@@ -462,7 +521,7 @@ function RunPayroll({ employees, slips, onSaved, onError }) {
               <span>Total gross <b style={{ fontWeight: 500, color: 'var(--dp-ink)' }}>{money(remit.gross)}</b></span>
               <span>Total net pay <b style={{ fontWeight: 500, color: 'var(--dp-ink)' }}>{money(remit.net)}</b></span>
               <span title={`CPP ${money(remit.cpp)} × 2 + EI ${money(remit.ei)} + employer EI ${money(remit.ei * 1.4)} + tax ${money(remit.tax)}`}>
-                CRA remittance <b style={{ fontWeight: 500, color: 'var(--dp-ink)' }}>{money(remitTotal)}</b> due {remitDue.toLocaleDateString('en-CA', { month: 'short', day: 'numeric', year: 'numeric' })}
+                {biweekly ? 'CRA remittance for this pay' : 'CRA remittance'} <b style={{ fontWeight: 500, color: 'var(--dp-ink)' }}>{money(remitTotal)}</b>{biweekly ? ' (add to other pays dated the same month)' : ''} due {remitDue.toLocaleDateString('en-CA', { month: 'short', day: 'numeric', year: 'numeric' })}
                 <span style={{ color: 'var(--dp-ink-faint)' }}> (CPP {money(remit.cpp * 2)} · EI {money(remit.ei + r2(remit.ei * 1.4))} · tax {money(remit.tax)})</span>
               </span>
             </div>
@@ -649,7 +708,7 @@ function StaffTab({ employees, settings, onEdit, onSettingsSaved }) {
   return (
     <>
       <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 10 }}>
-        <button className="dp-btn dp-btn-primary" onClick={() => onEdit({ pay_type: 'Monthly', payment_method: 'Cheque', active: true })}><Plus size={15} /> Add staff</button>
+        <button className="dp-btn dp-btn-primary" onClick={() => onEdit({ pay_type: 'Bi-weekly', payment_method: 'Cheque', active: true })}><Plus size={15} /> Add staff</button>
       </div>
       <div style={{ ...styles.card, marginBottom: 16 }}>
         <table className="dp-table">
