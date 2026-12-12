@@ -148,6 +148,8 @@ export default function PayrollPage() {
   const [employees, setEmployees] = useState([]);
   const [slips, setSlips] = useState([]);
   const [settings, setSettings] = useState({});
+  const [remittances, setRemittances] = useState([]);
+  const [remitMissing, setRemitMissing] = useState(false);
   const [flash, setFlash] = useState({ text: '', error: false });
   const [view, setView] = useState(null);
   const [editEmp, setEditEmp] = useState(null);
@@ -162,6 +164,10 @@ export default function PayrollPage() {
     setEmployees(e || []);
     setSlips(s || []);
     setSettings(st || {});
+    // CRA payments marked paid (table from migration 105; screen still works without it).
+    const { data: rm, error: rmErr } = await supabase.from('cra_remittances').select('*');
+    setRemittances(rm || []);
+    setRemitMissing(!!rmErr);
   }
   useEffect(() => {
     loadAll();
@@ -181,10 +187,11 @@ export default function PayrollPage() {
         </button>
       </div>
 
-      <div style={{ display: 'flex', gap: 6, marginBottom: 14 }}>
+      <div style={{ display: 'flex', gap: 6, marginBottom: 14, flexWrap: 'wrap' }}>
         {[
           ['run', 'Run payroll'],
           ['slips', `Payslips (${slips.length})`],
+          ['cra', 'Tax payable to CRA'],
           ['staff', 'Staff & settings'],
         ].map(([k, l]) => (
           <button key={k} className={'dp-btn' + (tab === k ? ' dp-btn-dark' : '')} style={tab === k ? { background: 'var(--dp-ink)', color: '#fff', borderColor: 'var(--dp-ink)' } : undefined} onClick={() => setTab(k)}>
@@ -197,6 +204,7 @@ export default function PayrollPage() {
 
       {tab === 'run' && <RunPayroll employees={employees} slips={slips} onSaved={async (ids, note = '') => { await loadAll(); say(`${ids.length} payslip${ids.length === 1 ? '' : 's'} saved.${note}`); setTab('slips'); }} onError={(m) => say(m, true)} />}
       {tab === 'slips' && <SlipList slips={slips} empById={empById} onView={setView} onDeleted={() => { loadAll(); say('Payslip deleted.'); }} onEmailed={(m) => { loadAll(); say(m); }} />}
+      {tab === 'cra' && <CraTab slips={slips} remittances={remittances} tableMissing={remitMissing} onChanged={async (m) => { await loadAll(); say(m); }} onError={(m) => say(m, true)} />}
       {tab === 'staff' && (
         <StaffTab
           employees={employees}
@@ -744,6 +752,248 @@ function PayslipView({ slip, employee, ytd, settings, onClose, onEmailed }) {
 }
 
 // ── Staff & settings ─────────────────────────────────────────────────────────
+// ── Tax payable to CRA ───────────────────────────────────────────────────────
+// Source deductions owed for each month pays are dated in: employee CPP +
+// the same again from the employer, employee EI + 1.4× from the employer, and
+// income tax withheld. Regular remitters pay by the 15th of the next month.
+// The figures CRA's PD7A form asks for (gross payroll, employees in the last
+// pay period) are shown too. A month can be marked paid.
+function CraTab({ slips, remittances, tableMissing, onChanged, onError }) {
+  const thisYear = String(new Date().getFullYear());
+  const years = [...new Set([thisYear, ...slips.map((s) => String(s.pay_date).slice(0, 4))])].sort().reverse();
+  const [year, setYear] = useState(thisYear);
+  const [paying, setPaying] = useState(null);
+  const [undo, setUndo] = useState(null);
+  const [catchUp, setCatchUp] = useState(false);
+  const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
+  const today = localISO();
+  const paidBy = Object.fromEntries(remittances.map((p) => [String(p.month).slice(0, 7), p]));
+
+  const months = useMemo(() => {
+    const g = {};
+    slips.forEach((s) => {
+      const k = String(s.pay_date).slice(0, 7);
+      const t = (g[k] ||= { month: k, slips: [], gross: 0, cpp: 0, ei: 0, tax: 0 });
+      t.slips.push(s);
+      t.gross += Number(s.gross || 0) - Number(s.expenses || 0);
+      t.cpp += Number(s.cpp || 0);
+      t.ei += Number(s.ei || 0);
+      t.tax += Number(s.tax || 0);
+    });
+    return Object.values(g)
+      .map((t) => {
+        const lastPay = t.slips.map((s) => s.pay_date).sort().pop();
+        const cppEr = r2(t.cpp);
+        const eiEr = r2(t.ei * 1.4);
+        const [yy, mm] = t.month.split('-').map(Number);
+        const due = `${mm === 12 ? yy + 1 : yy}-${pad(mm === 12 ? 1 : mm + 1)}-15`;
+        return {
+          ...t,
+          gross: r2(t.gross),
+          cpp: r2(t.cpp),
+          cppEr,
+          ei: r2(t.ei),
+          eiEr,
+          tax: r2(t.tax),
+          total: r2(t.cpp + cppEr + t.ei + eiEr + t.tax),
+          payDates: [...new Set(t.slips.map((s) => s.pay_date))].sort(),
+          lastCount: new Set(t.slips.filter((s) => s.pay_date === lastPay).map((s) => s.employee_id)).size,
+          due,
+          paid: paidBy[t.month],
+        };
+      })
+      .sort((a, b) => (a.month < b.month ? 1 : -1));
+  }, [slips, remittances]);
+
+  const list = months.filter((t) => t.month.startsWith(year));
+  const unpaid = months.filter((t) => !t.paid && t.total > 0);
+  const overdue = unpaid.filter((t) => t.due < today);
+  const next = [...unpaid].filter((t) => t.due >= today).sort((a, b) => (a.due < b.due ? -1 : 1))[0];
+  const owing = r2(unpaid.reduce((n, t) => n + t.total, 0));
+  const sum = (k) => r2(list.reduce((n, t) => n + t[k], 0));
+  const paidThisYear = r2(list.reduce((n, t) => n + (t.paid ? Number(t.paid.amount) : 0), 0));
+  const daysTo = (d) => Math.round((new Date(d + 'T00:00:00') - new Date(today + 'T00:00:00')) / 86400000);
+  const monthName = (k) => new Date(k + '-01T00:00:00').toLocaleDateString('en-CA', { month: 'long', year: 'numeric' });
+  const fmt = (d) => new Date(d + 'T00:00:00').toLocaleDateString('en-CA', { month: 'short', day: 'numeric', year: 'numeric' });
+  const metric = { ...styles.card, padding: '12px 14px', flex: '1 1 180px' };
+  const num = { textAlign: 'right' };
+
+  async function markPaid() {
+    const { month, paid_on, amount, note } = paying;
+    const { error } = await supabase.from('cra_remittances').upsert({ month: month + '-01', paid_on, amount: Number(amount) || 0, note: note || null }, { onConflict: 'month' });
+    if (error) return onError('Could not save: ' + error.message);
+    setPaying(null);
+    onChanged(`${monthName(month)} marked paid.`);
+  }
+  // Months already paid before this screen existed: mark them all at once
+  // (paid on the due date, the amount owed).
+  async function markOverduePaid() {
+    const { error } = await supabase.from('cra_remittances').upsert(overdue.map((t) => ({ month: t.month + '-01', paid_on: t.due, amount: t.total, note: 'Marked paid together' })), { onConflict: 'month' });
+    setCatchUp(false);
+    if (error) return onError('Could not save: ' + error.message);
+    onChanged(`${overdue.length} month${overdue.length === 1 ? '' : 's'} marked paid.`);
+  }
+  async function unmark(t) {
+    const { error } = await supabase.from('cra_remittances').delete().eq('month', t.month + '-01');
+    setUndo(null);
+    if (error) return onError('Could not undo: ' + error.message);
+    onChanged(`${monthName(t.month)} marked unpaid.`);
+  }
+
+  function status(t) {
+    if (t.paid) {
+      const diff = r2(Number(t.paid.amount) - t.total);
+      return (
+        <span style={{ color: 'var(--dp-success)' }}>
+          Paid {fmt(t.paid.paid_on)}
+          {diff !== 0 && <span style={{ color: 'var(--dp-warning)' }}> · {money(t.paid.amount)} ({diff > 0 ? '+' : ''}{money(diff)})</span>}
+        </span>
+      );
+    }
+    if (t.total <= 0) return <span style={{ color: 'var(--dp-ink-faint)' }}>Nothing owed</span>;
+    const d = daysTo(t.due);
+    if (d < 0) return <span style={{ color: 'var(--dp-danger)', fontWeight: 500 }}>Overdue {-d} day{d === -1 ? '' : 's'}</span>;
+    if (d <= 14) return <span style={{ color: 'var(--dp-warning)', fontWeight: 500 }}>Due in {d} day{d === 1 ? '' : 's'}</span>;
+    return <span style={{ color: 'var(--dp-ink-soft)' }}>Due {fmt(t.due)}</span>;
+  }
+
+  return (
+    <>
+      {tableMissing && (
+        <p style={{ background: 'var(--dp-warning-tint)', color: 'var(--dp-warning)', padding: '8px 12px', borderRadius: 6, fontSize: 13, margin: '0 0 12px', display: 'flex', gap: 8, alignItems: 'center' }}>
+          <AlertTriangle size={15} /> Amounts owed are shown, but “Mark paid” needs the database update (cra_remittances) applied first.
+        </p>
+      )}
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
+        <div style={metric}>
+          <div style={{ fontSize: 12.5, color: 'var(--dp-ink-soft)' }}>Owing to CRA now</div>
+          <div style={{ fontSize: 22, fontWeight: 500, color: overdue.length ? 'var(--dp-danger)' : 'var(--dp-ink)' }}>{money(owing)}</div>
+          <div style={{ fontSize: 12, color: overdue.length ? 'var(--dp-danger)' : 'var(--dp-ink-faint)' }}>
+            {overdue.length ? `${overdue.length} month${overdue.length === 1 ? '' : 's'} overdue` : unpaid.length ? `${unpaid.length} month${unpaid.length === 1 ? '' : 's'} not paid yet` : 'All paid'}
+          </div>
+          {overdue.length > 1 && !tableMissing && (
+            <button className="dp-btn" style={{ fontSize: 12, padding: '3px 8px', marginTop: 6 }} onClick={() => setCatchUp(true)}>Already paid these? Mark all paid</button>
+          )}
+        </div>
+        <div style={metric}>
+          <div style={{ fontSize: 12.5, color: 'var(--dp-ink-soft)' }}>Next payment</div>
+          <div style={{ fontSize: 22, fontWeight: 500 }}>{next ? money(next.total) : '—'}</div>
+          <div style={{ fontSize: 12, color: 'var(--dp-ink-faint)' }}>{next ? `${monthName(next.month)} pays · due ${fmt(next.due)}` : 'Nothing coming up'}</div>
+        </div>
+        <div style={metric}>
+          <div style={{ fontSize: 12.5, color: 'var(--dp-ink-soft)' }}>{year} total payable</div>
+          <div style={{ fontSize: 22, fontWeight: 500 }}>{money(sum('total'))}</div>
+          <div style={{ fontSize: 12, color: 'var(--dp-ink-faint)' }}>{money(paidThisYear)} marked paid</div>
+        </div>
+      </div>
+
+      <div style={styles.card}>
+        <div style={{ padding: '10px 14px', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', borderBottom: '1px solid #EDEAE0' }}>
+          <select className="dp-select" value={year} onChange={(e) => setYear(e.target.value)} aria-label="Year">
+            {years.map((yr) => <option key={yr}>{yr}</option>)}
+          </select>
+          <span style={{ fontSize: 12.5, color: 'var(--dp-ink-faint)' }}>
+            By the month pays are dated in · due the 15th of the next month · pay online with CRA My Business Account or at your bank (PD7A voucher)
+          </span>
+        </div>
+        {list.length === 0 ? (
+          <div style={{ padding: 20, fontSize: 14, color: 'var(--dp-ink-soft)' }}>No payslips dated in {year}.</div>
+        ) : (
+          <div style={{ overflowX: 'auto' }}>
+            <table className="dp-table">
+              <thead>
+                <tr>
+                  <th>Pays dated in</th>
+                  <th style={num} title="PD7A: gross payroll in the remitting period (before expense repayments)">Gross payroll</th>
+                  <th style={num} title="PD7A: number of employees in the last pay period">Staff (last pay)</th>
+                  <th style={num}>CPP ×2</th>
+                  <th style={num}>EI + employer</th>
+                  <th style={num}>Income tax</th>
+                  <th style={num}>Total payable</th>
+                  <th>Status</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {list.map((t) => (
+                  <tr key={t.month} className="dp-row">
+                    <td>
+                      <div style={{ fontWeight: 500 }}>{monthName(t.month)}</div>
+                      <div style={{ fontSize: 12, color: 'var(--dp-ink-faint)' }}>{t.payDates.map((d) => fmt(d).replace(/, \d{4}$/, '')).join(', ')}</div>
+                    </td>
+                    <td style={num}>{money(t.gross)}</td>
+                    <td style={num}>{t.lastCount}</td>
+                    <td style={num} title={`Employee ${money(t.cpp)} + employer ${money(t.cppEr)}`}>{money(t.cpp + t.cppEr)}</td>
+                    <td style={num} title={`Employee ${money(t.ei)} + employer (1.4×) ${money(t.eiEr)}`}>{money(t.ei + t.eiEr)}</td>
+                    <td style={num}>{money(t.tax)}</td>
+                    <td style={{ ...num, fontWeight: 500 }}>{money(t.total)}</td>
+                    <td style={{ fontSize: 13 }}>{status(t)}</td>
+                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                      {t.paid ? (
+                        <button className="dp-btn" style={{ fontSize: 12, padding: '3px 8px' }} onClick={() => setUndo(t)}>Undo</button>
+                      ) : t.total > 0 ? (
+                        <button className="dp-btn" style={{ fontSize: 12, padding: '3px 8px' }} disabled={tableMissing} onClick={() => setPaying({ month: t.month, paid_on: today, amount: t.total.toFixed(2), note: '' })}>
+                          <Check size={13} /> Mark paid
+                        </button>
+                      ) : null}
+                    </td>
+                  </tr>
+                ))}
+                <tr style={{ background: 'var(--dp-canvas)', fontWeight: 500 }}>
+                  <td>{year} total</td>
+                  <td style={num}>{money(sum('gross'))}</td>
+                  <td></td>
+                  <td style={num}>{money(sum('cpp') + sum('cppEr'))}</td>
+                  <td style={num}>{money(sum('ei') + sum('eiEr'))}</td>
+                  <td style={num}>{money(sum('tax'))}</td>
+                  <td style={num}>{money(sum('total'))}</td>
+                  <td colSpan={2}></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {paying && (
+        <Modal title={`Mark ${monthName(paying.month)} paid`} onClose={() => setPaying(null)}>
+          <div style={{ display: 'grid', gap: 10 }}>
+            <Field label="Paid on">
+              <input type="date" className="dp-input" style={{ width: '100%' }} value={paying.paid_on} onChange={(e) => setPaying((p) => ({ ...p, paid_on: e.target.value }))} />
+            </Field>
+            <Field label="Amount paid ($)">
+              <input type="number" step="0.01" className="dp-input" style={{ width: '100%' }} value={paying.amount} onChange={(e) => setPaying((p) => ({ ...p, amount: e.target.value }))} />
+            </Field>
+            <Field label="Note (optional)">
+              <input className="dp-input" style={{ width: '100%' }} placeholder="e.g. confirmation number" value={paying.note} onChange={(e) => setPaying((p) => ({ ...p, note: e.target.value }))} />
+            </Field>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button className="dp-btn" onClick={() => setPaying(null)}>Cancel</button>
+              <button className="dp-btn dp-btn-primary" disabled={!paying.paid_on} onClick={markPaid}><Check size={15} /> Save</button>
+            </div>
+          </div>
+        </Modal>
+      )}
+      {catchUp && (
+        <ConfirmDialog
+          message={`Mark ${overdue.length} overdue months (${money(overdue.reduce((n, t) => n + t.total, 0))}) as paid on their due dates? Only do this if CRA has already been paid for them.`}
+          confirmLabel="Mark all paid"
+          onConfirm={markOverduePaid}
+          onCancel={() => setCatchUp(false)}
+        />
+      )}
+      {undo && (
+        <ConfirmDialog
+          message={`Mark ${monthName(undo.month)} unpaid? This removes the payment of ${money(undo.paid.amount)} on ${fmt(undo.paid.paid_on)} from the portal. Nothing changes at CRA.`}
+          confirmLabel="Mark unpaid"
+          onConfirm={() => unmark(undo)}
+          onCancel={() => setUndo(null)}
+        />
+      )}
+    </>
+  );
+}
+
 function StaffTab({ employees, settings, onEdit, onSettingsSaved }) {
   const [form, setForm] = useState(settings);
   useEffect(() => setForm(settings), [settings]);
