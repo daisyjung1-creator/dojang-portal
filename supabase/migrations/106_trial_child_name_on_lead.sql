@@ -2,7 +2,8 @@
 -- that inquiry. The inquiry's name (leads.student_name, shown in Leads &
 -- Trials) is now rebuilt from its children, so the child shows up there; an
 -- unnamed child of the same age on the inquiry gets the name instead of a new
--- entry being added.
+-- entry being added. A blank email or phone no longer counts as a match (a
+-- new family with no email was being put on another family's inquiry).
 
 create or replace function lead_kid_names(kids jsonb) returns text
 language sql immutable as $$
@@ -28,9 +29,10 @@ begin
   if new.lead_id is null then
     select l.id into l_id from leads l
     where l.status not in ('Enrolled', 'Not Enrolled')
-      and ((new.guardian_email is not null and l.email is not null and lower(l.email) = lower(new.guardian_email))
-        or (new.guardian_phone is not null and l.phone is not null and length(regexp_replace(new.guardian_phone, '\D', '', 'g')) >= 7
-            and regexp_replace(l.phone, '\D', '', 'g') = regexp_replace(new.guardian_phone, '\D', '', 'g')))
+      -- Same family = same email or same phone. Blank ones never match.
+      and ((nullif(trim(new.guardian_email), '') is not null and lower(trim(l.email)) = lower(trim(new.guardian_email)))
+        or (length(regexp_replace(coalesce(new.guardian_phone, ''), '\D', '', 'g')) >= 7
+            and regexp_replace(coalesce(l.phone, ''), '\D', '', 'g') = regexp_replace(new.guardian_phone, '\D', '', 'g')))
     order by l.created_at desc limit 1;
     if l_id is null then
       insert into leads (student_name, guardian_name, phone, email, source, inquiry_date, consult_date, status, notes, student_age, children)
@@ -66,3 +68,6 @@ end $$;
 -- Inquiries whose children have names but no inquiry name yet.
 update leads set student_name = lead_kid_names(children)
 where coalesce(trim(student_name), '') = '' and lead_kid_names(children) is not null;
+
+-- Data fix: Myroslav (new inquiry Dec 14) had been put on Elias's Nov 7
+-- inquiry because both had a blank email; he now has his own inquiry.
