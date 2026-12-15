@@ -29,6 +29,7 @@ import JoinPage from './modules/join/JoinPage';
 import TrialPage from './modules/join/TrialPage';
 import PayPage from './modules/join/PayPage';
 import CardPage from './modules/join/CardPage';
+import AnalysisFormPage from './modules/join/AnalysisFormPage';
 import ParentApp from './modules/parent/ParentApp';
 import EventsPage from './modules/events/EventsPage';
 import PhotosPage from './modules/photos/PhotosPage';
@@ -54,7 +55,7 @@ export default function App() {
   }, []);
   useEffect(() => {
     const p = window.location.pathname;
-    if (p === '/join' || p === '/trial' || p.startsWith('/clock') || p.startsWith('/pay/') || p.startsWith('/card/') || p.startsWith('/parent')) return;
+    if (p === '/join' || p === '/trial' || p === '/analysis' || p.startsWith('/clock') || p.startsWith('/pay/') || p.startsWith('/card/') || p.startsWith('/parent')) return;
     const want = activeTab ? `#${activeTab}` : '';
     if (activeTab && window.location.hash.startsWith(`${want}/`)) return; // keep a sub-page (e.g. a student)
     if (window.location.hash !== want) window.history.replaceState(null, '', `${p}${window.location.search}${want}`);
@@ -64,6 +65,7 @@ export default function App() {
   const publicPath = window.location.pathname.replace(/\/+$/, '');
   if (publicPath === '/join') return <JoinPage />;
   if (publicPath === '/trial') return <TrialPage />;
+  if (publicPath === '/analysis') return <AnalysisFormPage />; // HP athlete self-analysis
   if (publicPath.startsWith('/pay/')) return <PayPage token={publicPath.slice(5)} />;
   if (publicPath.startsWith('/card/')) return <CardPage token={publicPath.slice(6)} />;
   // Parent portal: /parent, any parent login, and on the portal's own address
