@@ -2,3 +2,7 @@
 # YTP seed has athletes' personal plans — never commit it (repo is public)
 supabase/migrations/078_ytp_seed.sql
 *.xlsx
+
+node_modules/
+dist/
+.env
