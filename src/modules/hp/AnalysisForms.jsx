@@ -1,7 +1,7 @@
 import React from 'react';
 import { Plus, X } from 'lucide-react';
 import {
-  GAP_FACTORS, GAP_LEGEND, PLAYERS, POOMSAE_QUALITIES, SWOT_BOXES, gapAverages, isFixedFactor, newGapRow,
+  GAP_FACTORS, GAP_LEGEND, PLAYERS, POOMSAE_QUALITIES, SWOT_BOXES, gapAverages, isFixedFactor, newGapRow, UNKNOWN,
 } from './analysisData';
 
 // Form bodies shared by the public /analysis page and the coach's review screen.
@@ -172,12 +172,20 @@ function NotesBox({ value, onChange, readOnly, label = 'Notes' }) {
 
 // ---------------- Sparring gap analysis ----------------
 function GapScore({ value, onChange, color, readOnly }) {
-  if (readOnly) return <b style={{ color, fontVariantNumeric: 'tabular-nums' }}>{value ?? '–'}</b>;
+  const unknown = value === UNKNOWN;
+  if (readOnly) {
+    return unknown ? <span style={{ color: faint, fontSize: 13 }}>Unknown</span> : <b style={{ color, fontVariantNumeric: 'tabular-nums' }}>{value ?? '–'}</b>;
+  }
+  const set = value != null;
   return (
-    <select value={value ?? ''} onChange={(e) => onChange(e.target.value === '' ? null : Number(e.target.value))}
-      style={{ ...field, padding: '8px 6px', borderColor: value != null ? color : '#D6D2C4', color: value != null ? color : faint, fontWeight: value != null ? 700 : 400 }}>
+    <select value={value ?? ''} onChange={(e) => {
+      const v = e.target.value;
+      onChange(v === '' ? null : v === UNKNOWN ? UNKNOWN : Number(v));
+    }}
+      style={{ ...field, padding: '8px 6px', borderColor: set && !unknown ? color : '#D6D2C4', color: unknown ? soft : set ? color : faint, fontWeight: set && !unknown ? 700 : 400 }}>
       <option value="">–</option>
       {GAP_LEGEND.map(([v, l]) => <option key={v} value={v}>{v} · {l}</option>)}
+      <option value={UNKNOWN}>? · Unknown</option>
     </select>
   );
 }
@@ -186,6 +194,7 @@ export function GapLegend() {
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '2px 10px', fontSize: 13, color: soft }}>
       {GAP_LEGEND.map(([v, l]) => <React.Fragment key={v}><b style={{ color: ink, textAlign: 'right' }}>{v}</b><span>{l}</span></React.Fragment>)}
+      <b style={{ color: ink, textAlign: 'right' }}>?</b><span>Unknown — I don't know</span>
     </div>
   );
 }

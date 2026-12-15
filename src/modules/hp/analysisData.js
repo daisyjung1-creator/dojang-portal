@@ -36,7 +36,7 @@ export const GAP_FACTORS = [
 const gapRow = (factor, type = '', optimal = '', fixed = false) => ({ factor, type, optimal, fixed, self: null, opp1: null, opp2: null, notes: '' });
 
 // Set questions: athletes only score these. Tactics and Technique stay open (athletes write their own).
-export const GAP_QUESTIONS = {
+export const DEFAULT_GAP_QUESTIONS = {
   Logistics: [
     ['Competition', 'Is there the right # of events?'],
     ['Training', 'Are they training the right amount?'],
@@ -62,11 +62,26 @@ export const GAP_QUESTIONS = {
     ['Balance', 'Stays balanced after kicking; does not fall'],
   ],
 };
-export const isFixedFactor = (f) => Boolean(GAP_QUESTIONS[f]);
+export const FIXED_FACTORS = ['Logistics', 'Mental', 'Physical'];
+export const isFixedFactor = (f) => FIXED_FACTORS.includes(f);
 
-export const emptyGap = () => ({
+// "Unknown" score: the athlete doesn't know (common in Logistics). Not counted in averages.
+export const UNKNOWN = 'unknown';
+export const isNum = (v) => typeof v === 'number';
+
+// Questions saved by the coach ({ Logistics: [[type, description], ...], ... }), falling back to the built-in set.
+export function normalizeQuestions(v) {
+  const out = {};
+  FIXED_FACTORS.forEach((f) => {
+    const list = Array.isArray(v?.[f]) ? v[f] : DEFAULT_GAP_QUESTIONS[f];
+    out[f] = list.map((q) => [String(q?.[0] ?? '').trim(), String(q?.[1] ?? '').trim()]).filter(([t]) => t);
+  });
+  return out;
+}
+
+export const emptyGap = (questions = DEFAULT_GAP_QUESTIONS) => ({
   rows: [
-    ...Object.entries(GAP_QUESTIONS).flatMap(([f, qs]) => qs.map(([t, o]) => gapRow(f, t, o, true))),
+    ...Object.entries(normalizeQuestions(questions)).flatMap(([f, qs]) => qs.map(([t, o]) => gapRow(f, t, o, true))),
     ...['Tactics', 'Technique'].flatMap((f) => [gapRow(f), gapRow(f)]),
   ],
   notes: '',
@@ -82,7 +97,7 @@ export const SWOT_BOXES = [
 ];
 export const emptySwot = () => ({ s: '', w: '', o: '', t: '' });
 
-export const emptyData = (kind) => (kind === 'poomsae_player' ? emptyPoomsae() : kind === 'sparring_gap' ? emptyGap() : emptySwot());
+export const emptyData = (kind, gapQuestions) => (kind === 'poomsae_player' ? emptyPoomsae() : kind === 'sparring_gap' ? emptyGap(gapQuestions) : emptySwot());
 
 // What still needs filling before the form can be sent (empty list = ready).
 export function missingParts(kind, data) {
@@ -111,9 +126,9 @@ export function cleanData(kind, data) {
 
 export function gapAverages(rows) {
   return GAP_FACTORS.map(({ id }) => {
-    const rs = rows.filter((r) => r.factor === id && [r.self, r.opp1, r.opp2].some((x) => x != null));
+    const rs = rows.filter((r) => r.factor === id && [r.self, r.opp1, r.opp2].some(isNum));
     const avg = (k) => {
-      const v = rs.map((r) => r[k]).filter((x) => x != null);
+      const v = rs.map((r) => r[k]).filter(isNum);
       return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
     };
     return { factor: id, self: avg('self'), opp1: avg('opp1'), opp2: avg('opp2'), count: rs.length };
@@ -128,6 +143,11 @@ export const submitAnalysis = ({ name, kind, discipline, opponent1, opponent2, d
     p_name: name, p_kind: kind, p_discipline: discipline,
     p_opponent1: opponent1 || null, p_opponent2: opponent2 || null, p_data: cleanData(kind, data),
   }));
+
+export const loadGapQuestions = () =>
+  supabase.rpc('public_hp_gap_questions').then(({ data }) => normalizeQuestions(data)).catch(() => normalizeQuestions(null));
+export const saveGapQuestions = (q) =>
+  must(supabase.from('hp_settings').upsert({ key: 'gap_questions', value: normalizeQuestions(q), updated_at: new Date().toISOString() }));
 
 export const loadAnalyses = () =>
   must(supabase.from('hp_analyses').select('*').neq('status', 'rejected').order('submitted_at', { ascending: false }));

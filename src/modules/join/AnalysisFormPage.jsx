@@ -3,7 +3,7 @@ import { Check, ChevronLeft } from 'lucide-react';
 import { SCHOOL } from '../../lib/agreement';
 import { Page, Section, In, C, box, btn, linkBtn } from './JoinPage';
 import { AnalysisBody } from '../hp/AnalysisForms';
-import { FORMS, emptyData, missingParts, submitAnalysis } from '../hp/analysisData';
+import { FORMS, emptyData, loadGapQuestions, missingParts, submitAnalysis } from '../hp/analysisData';
 
 // Public HP self-analysis form (no login): /analysis
 // One shared link for all HP athletes. The athlete types their name, picks a form,
@@ -21,12 +21,16 @@ export default function AnalysisFormPage() {
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
   const [trap, setTrap] = useState('');
+  const [gapQuestions, setGapQuestions] = useState(null);
 
-  useEffect(() => { document.title = `Athlete Analysis · ${SCHOOL.name}`; }, []);
+  useEffect(() => {
+    document.title = `Athlete Analysis · ${SCHOOL.name}`;
+    loadGapQuestions().then(setGapQuestions);
+  }, []);
 
   const pick = (f) => {
     setForm(f);
-    setData(emptyData(f.kind));
+    setData(emptyData(f.kind, gapQuestions));
     setTried(false);
     setError('');
     window.scrollTo(0, 0);

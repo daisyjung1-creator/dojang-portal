@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Check, Copy, ExternalLink } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, Copy, ExternalLink, ListChecks, Plus, X } from 'lucide-react';
 import Modal from '../../components/Modal';
 import { askConfirm } from '../../lib/dialogs';
 import { styles } from '../../lib/uiStyles';
 import { AnalysisBody } from './AnalysisForms';
-import { deleteAnalysis, formTitle, loadAnalyses, loadAthleteAnalyses, saveAnalysis, shortDay } from './analysisData';
+import { DEFAULT_GAP_QUESTIONS, FIXED_FACTORS, deleteAnalysis, formTitle, loadAnalyses, loadAthleteAnalyses, loadGapQuestions, normalizeQuestions, saveAnalysis, saveGapQuestions, shortDay } from './analysisData';
 import { HP_ORANGE } from './ytpTheme';
 
 // HP Plans → Analysis: the shared form link, submissions waiting for review, and approved analyses.
@@ -53,6 +53,7 @@ export default function AnalysisPanel({ athletes }) {
   const [open, setOpen] = useState(null);
   const [copied, setCopied] = useState(false);
   const [filter, setFilter] = useState('');
+  const [editQs, setEditQs] = useState(false);
 
   const reload = () => loadAnalyses().then(setList).catch((e) => setError(e.message || String(e)));
   useEffect(() => { reload(); }, []);
@@ -76,6 +77,7 @@ export default function AnalysisPanel({ athletes }) {
           <code style={{ background: 'var(--dp-canvas)', border: '1px solid var(--dp-line)', borderRadius: 6, padding: '8px 10px', fontSize: 13, flex: '1 1 240px' }}>{formUrl()}</code>
           <button type="button" className="dp-btn" onClick={copy}>{copied ? <><Check size={15} /> Copied</> : <><Copy size={15} /> Copy</>}</button>
           <a className="dp-btn" href="/analysis" target="_blank" rel="noreferrer"><ExternalLink size={15} /> Open</a>
+          <button type="button" className="dp-btn" onClick={() => setEditQs(true)}><ListChecks size={15} /> Gap questions</button>
         </div>
       </div>
 
@@ -103,6 +105,7 @@ export default function AnalysisPanel({ athletes }) {
         {approved.map((a) => <Row key={a.id} a={a} athleteName={nameOf[a.athlete_id]} onOpen={setOpen} />)}
       </div>
 
+      {editQs && <GapQuestionsModal onClose={() => setEditQs(false)} />}
       {open && (
         <ReviewModal analysis={open} athletes={athletes} onClose={() => setOpen(null)} onSaved={() => { setOpen(null); reload(); }} />
       )}
@@ -227,5 +230,68 @@ export function AthleteAnalyses({ athlete }) {
         );
       })}
     </div>
+  );
+}
+
+// Settings: the set questions athletes score in the Sparring Gap Analysis (Logistics, Mental, Physical).
+// Changes apply to new forms only; forms already sent keep the questions they were filled with.
+function GapQuestionsModal({ onClose }) {
+  const [qs, setQs] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  useEffect(() => { loadGapQuestions().then(setQs); }, []);
+
+  const setList = (f, list) => setQs({ ...qs, [f]: list });
+  const edit = (f, i, k, v) => setList(f, qs[f].map((q, j) => (j === i ? (k === 0 ? [v, q[1]] : [q[0], v]) : q)));
+  const move = (f, i, d) => {
+    const l = [...qs[f]];
+    [l[i], l[i + d]] = [l[i + d], l[i]];
+    setList(f, l);
+  };
+  const reset = async () => {
+    if (await askConfirm('Put back the original questions?', { confirmLabel: 'Reset' })) setQs(normalizeQuestions(DEFAULT_GAP_QUESTIONS));
+  };
+  const save = async () => {
+    setBusy(true); setErr('');
+    try { await saveGapQuestions(qs); onClose(); } catch (e) { setErr(e.message || String(e)); setBusy(false); }
+  };
+  const iconBtn = { border: 'none', background: 'none', cursor: 'pointer', padding: 4, color: 'var(--dp-ink-faint)' };
+
+  return (
+    <Modal title="Gap Analysis questions" onClose={onClose} maxWidth={720} footer={(
+      <>
+        <button type="button" className="dp-btn" onClick={reset} disabled={busy || !qs} style={{ marginRight: 'auto' }}>Reset to original</button>
+        <button type="button" className="dp-btn" onClick={onClose} disabled={busy}>Cancel</button>
+        <button type="button" className="dp-btn dp-btn-primary" onClick={save} disabled={busy || !qs} style={{ background: HP_ORANGE, borderColor: HP_ORANGE }}>Save</button>
+      </>
+    )}>
+      {!qs ? <div style={{ color: 'var(--dp-ink-soft)' }}>Loading...</div> : (
+        <div style={{ display: 'grid', gap: 18 }}>
+          <div style={{ fontSize: 13, color: 'var(--dp-ink-soft)' }}>
+            Athletes only score these. Tactics and Technique stay open for athletes to write their own. Changes apply to new forms; forms already sent keep their questions.
+          </div>
+          {FIXED_FACTORS.map((f) => (
+            <section key={f}>
+              <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>{f}</div>
+              <div style={{ display: 'grid', gap: 6 }}>
+                {qs[f].map((q, i) => (
+                  <div key={i} style={{ display: 'grid', gridTemplateColumns: 'minmax(120px, 1fr) minmax(0, 2.2fr) auto', gap: 6, alignItems: 'center' }}>
+                    <input className="dp-input" value={q[0]} onChange={(e) => edit(f, i, 0, e.target.value)} placeholder="Type" style={{ width: '100%', boxSizing: 'border-box' }} />
+                    <input className="dp-input" value={q[1]} onChange={(e) => edit(f, i, 1, e.target.value)} placeholder="Optimal conditions (description)" style={{ width: '100%', boxSizing: 'border-box' }} />
+                    <div style={{ display: 'flex' }}>
+                      <button type="button" style={iconBtn} disabled={i === 0} onClick={() => move(f, i, -1)} aria-label="Move up"><ArrowUp size={15} /></button>
+                      <button type="button" style={iconBtn} disabled={i === qs[f].length - 1} onClick={() => move(f, i, 1)} aria-label="Move down"><ArrowDown size={15} /></button>
+                      <button type="button" style={iconBtn} onClick={() => setList(f, qs[f].filter((_, j) => j !== i))} aria-label="Remove"><X size={15} /></button>
+                    </div>
+                  </div>
+                ))}
+                <button type="button" className="dp-btn" onClick={() => setList(f, [...qs[f], ['', '']])} style={{ justifySelf: 'start' }}><Plus size={15} /> Add question</button>
+              </div>
+            </section>
+          ))}
+          {err && <div style={{ color: 'var(--dp-danger)', fontSize: 14 }}>{err}</div>}
+        </div>
+      )}
+    </Modal>
   );
 }
