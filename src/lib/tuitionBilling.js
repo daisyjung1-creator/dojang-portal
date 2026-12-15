@@ -27,6 +27,16 @@ export function subsidyLeft(s) {
   return round2(Math.max(Number(s.subsidy_total) - Number(s._subsidyUsed || 0), 0));
 }
 
+// Does a subsidy line on an invoice belong to this grant? Grants can overlap
+// (an old grant's last amount on the same billing a new grant starts), so a
+// line counts toward the grant with its name ("KidSports" = "KidSport").
+const grantKey = (n) => String(n || '').toLowerCase().replace(/[^a-z0-9]/g, '').replace(/s$/, '');
+export function sameGrant(lineName, grantName) {
+  const a = grantKey(lineName);
+  const b = grantKey(grantName);
+  return !a || !b || a === b;
+}
+
 // Students who get tuition invoices.
 export function isBillable(s) {
   return s && (s.status || 'active') !== 'withdrawn' && !s.billing_exempt && Number(s.tuition) > 0 && !!billingAnchor(s);

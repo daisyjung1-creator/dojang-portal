@@ -15,7 +15,7 @@ import { todayISO, addDaysISO, billingAnchor, nextDueDate, planMonths } from '..
 import { weeklyPlan, splitClasses, classColor } from '../../lib/classes';
 import { MIN_CLASSES, classesSince } from '../../lib/beltTesting';
 import { formatDate, money, calcTotals, round2 } from '../../lib/invoiceUtils';
-import { tuitionLines, isBillable, onHold as onHoldOn } from '../../lib/tuitionBilling';
+import { tuitionLines, isBillable, onHold as onHoldOn, sameGrant } from '../../lib/tuitionBilling';
 import { studentSummary } from '../../lib/attendanceStats';
 import { PATCHES } from '../../lib/testAwards';
 import { PARENT_ORIGIN } from '../../lib/parentPortal';
@@ -72,10 +72,10 @@ export default function StudentProfileModal({ student: s, family, siblings = [],
       supabase.from('attendance').select('date, class_name, status').eq('student_id', s.id).gte('date', from).order('date', { ascending: false }),
       isAdmin ? supabase.from('student_black_belt').select('*').eq('student_id', s.id).maybeSingle() : Promise.resolve({ data: null }),
       isAdmin && Number(s.subsidy_total) > 0
-        ? supabase.from('invoice_lines').select('amount, cycle_start, invoices!inner(voided)').eq('student_id', s.id).eq('line_kind', 'subsidy')
+        ? supabase.from('invoice_lines').select('amount, cycle_start, item_name, invoices!inner(voided)').eq('student_id', s.id).eq('line_kind', 'subsidy')
         : Promise.resolve({ data: null }),
     ]).then(([{ data: sc }, { data: a }, { data: b }, { data: sub }]) => {
-      if (sub) setSubUsed(sub.filter((l) => !l.invoices?.voided && (!s.subsidy_start_date || !l.cycle_start || l.cycle_start >= s.subsidy_start_date)).reduce((n, l) => n - Number(l.amount || 0), 0));
+      if (sub) setSubUsed(sub.filter((l) => !l.invoices?.voided && (!s.subsidy_start_date || !l.cycle_start || l.cycle_start >= s.subsidy_start_date) && sameGrant(l.item_name, s.subsidy_name)).reduce((n, l) => n - Number(l.amount || 0), 0));
       setSchedule(sc || []);
       setAtt(a || []);
       setBb(b || null);
