@@ -1,7 +1,7 @@
 import React from 'react';
 import { Plus, X } from 'lucide-react';
 import {
-  GAP_FACTORS, GAP_LEGEND, PLAYERS, POOMSAE_QUALITIES, SWOT_BOXES, gapAverages, newGapRow,
+  GAP_FACTORS, GAP_LEGEND, PLAYERS, POOMSAE_QUALITIES, SWOT_BOXES, gapAverages, isFixedFactor, newGapRow,
 } from './analysisData';
 
 // Form bodies shared by the public /analysis page and the coach's review screen.
@@ -242,11 +242,12 @@ export function GapForm({ data, onChange, opp1, opp2, readOnly }) {
           <section key={id}>
             <h3 style={{ fontSize: 17, margin: '0 0 8px', display: 'flex', alignItems: 'center', gap: 8 }}>
               <span style={{ width: 4, height: 18, borderRadius: 2, background: 'var(--dp-hp-orange)' }} />{id}
+              {!readOnly && <span style={{ fontSize: 13, fontWeight: 400, color: soft }}>{isFixedFactor(id) ? '· just score each one' : '· write your own'}</span>}
             </h3>
             <div style={{ display: 'grid', gap: 8 }}>
               {list.map(([r, i]) => (
                 <div key={i} style={{ background: '#fff', border: `1px solid ${line}`, borderRadius: 12, padding: 12, position: 'relative' }}>
-                  {readOnly ? (
+                  {readOnly || r.fixed ? (
                     <>
                       <div style={{ fontWeight: 700, fontSize: 15 }}>{r.type || '—'}</div>
                       {r.optimal && <div style={{ fontSize: 13, color: soft, marginTop: 2 }}>{r.optimal}</div>}
@@ -263,7 +264,7 @@ export function GapForm({ data, onChange, opp1, opp2, readOnly }) {
                       </label>
                     </div>
                   )}
-                  {!readOnly && (
+                  {!readOnly && !r.fixed && (
                     <button type="button" onClick={() => removeRow(i)} aria-label="Remove row" style={{
                       position: 'absolute', top: 8, right: 8, border: 'none', background: 'none', cursor: 'pointer', color: faint, padding: 4,
                     }}><X size={16} /></button>
@@ -281,7 +282,7 @@ export function GapForm({ data, onChange, opp1, opp2, readOnly }) {
                   )}
                 </div>
               ))}
-              {!readOnly && (
+              {!readOnly && !isFixedFactor(id) && (
                 <button type="button" onClick={() => addRow(id)} style={{
                   border: `1px dashed ${line}`, background: 'transparent', borderRadius: 10, padding: '9px 12px', fontSize: 14,
                   color: soft, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6, fontFamily: 'inherit', justifySelf: 'start',

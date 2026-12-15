@@ -33,13 +33,41 @@ export const GAP_FACTORS = [
   { id: 'Tactics', example: { type: 'Ex: Front leg cut', optimal: 'Is it effective? Does it score?' } },
   { id: 'Technique', example: { type: 'Ex: Back kick', optimal: 'Is it the right speed, timing and power for the division?' } },
 ];
-const gapRow = (factor, type = '', optimal = '') => ({ factor, type, optimal, self: null, opp1: null, opp2: null, notes: '' });
+const gapRow = (factor, type = '', optimal = '', fixed = false) => ({ factor, type, optimal, fixed, self: null, opp1: null, opp2: null, notes: '' });
+
+// Set questions: athletes only score these. Tactics and Technique stay open (athletes write their own).
+export const GAP_QUESTIONS = {
+  Logistics: [
+    ['Competition', 'Is there the right # of events?'],
+    ['Training', 'Are they training the right amount?'],
+    ['Competition Ratio', 'Training hours : # of matches per year'],
+    ['Recovery', 'Enough sleep, rest days and good food around training and competition?'],
+    ['Weight', 'Do they make weight easily, without a last-minute cut?'],
+  ],
+  Mental: [
+    ['Focus', 'Eye contact with the opponent; stays on task between points'],
+    ['Confidence', 'Steps on the mat expecting to win; willing to attack first'],
+    ['Composure', 'Stays calm when behind on points or after a bad call'],
+    ['Fighting Spirit', 'Keeps fighting hard in round 3; comes back after losing a round'],
+    ['Pre-match Routine', 'Same warm-up and mindset routine before every match'],
+    ['Coachability', 'Listens to the corner and uses the advice in the next round'],
+  ],
+  Physical: [
+    ['Cardio', 'Do they look tired during a match?'],
+    ['Speed', 'Fast kicks and quick reactions'],
+    ['Power', 'Kicks hit hard enough to score on the sensors'],
+    ['Footwork / Agility', 'Quick steps in and out; changes direction easily'],
+    ['Flexibility', 'Kicks to the head easily from either leg'],
+    ['Strength', 'Holds position in the clinch; does not get pushed out'],
+    ['Balance', 'Stays balanced after kicking; does not fall'],
+  ],
+};
+export const isFixedFactor = (f) => Boolean(GAP_QUESTIONS[f]);
+
 export const emptyGap = () => ({
   rows: [
-    gapRow('Logistics', 'Competition', 'Is there the right # of events?'),
-    gapRow('Logistics', 'Training', 'Are they training the right amount?'),
-    gapRow('Logistics', 'Competition Ratio', 'Training hours : # of matches per year'),
-    ...['Mental', 'Physical', 'Tactics', 'Technique'].flatMap((f) => [gapRow(f), gapRow(f)]),
+    ...Object.entries(GAP_QUESTIONS).flatMap(([f, qs]) => qs.map(([t, o]) => gapRow(f, t, o, true))),
+    ...['Tactics', 'Technique'].flatMap((f) => [gapRow(f), gapRow(f)]),
   ],
   notes: '',
 });
