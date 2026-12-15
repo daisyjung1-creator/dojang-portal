@@ -4,7 +4,7 @@ import { supabase } from '../../supabaseClient';
 import { styles } from '../../lib/uiStyles';
 import { todayISO, currentCycleStart, nextDueDate, billingAnchor, addDaysISO } from '../../lib/billingDates';
 import { money, formatDate, calcTotals } from '../../lib/invoiceUtils';
-import { proposeInvoices, invoiceHeader, familyName, isBillable, tuitionLines, isManual } from '../../lib/tuitionBilling';
+import { proposeInvoices, invoiceHeader, familyName, isBillable, tuitionLines, isManual, sameGrant } from '../../lib/tuitionBilling';
 import { loadSettings, loadCustomers, saveInvoice, queueEmail, fetchAll, payInvoicesInFull, usePaymentMethods, applyCredit, chargeSavedCards } from '../invoices/api';
 import { StatusPill } from '../invoices/InvoicesPage';
 import InvoicePreview from '../invoices/InvoicePreview';
@@ -56,7 +56,7 @@ export default function BillingPage() {
       loadSettings(),
       loadCustomers(),
       supabase.from('students').select('*').order('name'),
-      fetchAll(() => supabase.from('invoice_lines').select('invoice_id, student_id, cycle_start, line_kind, amount').not('cycle_start', 'is', null).gte('cycle_start', since)),
+      fetchAll(() => supabase.from('invoice_lines').select('invoice_id, student_id, cycle_start, line_kind, amount, item_name').not('cycle_start', 'is', null).gte('cycle_start', since)),
     ]);
     const ids = Array.from(new Set((lines || []).map((l) => l.invoice_id)));
     let invs = [];
@@ -77,6 +77,7 @@ export default function BillingPage() {
       if (!inv || inv.voided || l.line_kind !== 'subsidy') return;
       const stu = (st || []).find((x) => x.id === l.student_id);
       if (!stu || (stu.subsidy_start_date && l.cycle_start < stu.subsidy_start_date)) return;
+      if (!sameGrant(l.item_name, stu.subsidy_name)) return; // another grant's line
       used[l.student_id] = (used[l.student_id] || 0) - Number(l.amount || 0);
     });
     setSettings(s);

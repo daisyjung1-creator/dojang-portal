@@ -3,7 +3,7 @@ import { HandCoins, RefreshCw, ChevronDown, ChevronRight, Plus, RotateCw, Pencil
 import { supabase } from '../../supabaseClient';
 import { styles } from '../../lib/uiStyles';
 import { todayISO, daysUntil, currentCycleStart, nextDueDate, billingAnchor, addDaysISO } from '../../lib/billingDates';
-import { tuitionLines, isBillable } from '../../lib/tuitionBilling';
+import { tuitionLines, isBillable, sameGrant } from '../../lib/tuitionBilling';
 import { calcTotals, money, formatDate, round2 } from '../../lib/invoiceUtils';
 
 // Subsidy: every grant (KidSport, band funding, …) kept by year — also for
@@ -90,7 +90,7 @@ export default function SubsidyPage() {
     const [{ data: st }, { data: ln }] = ids.length
       ? await Promise.all([
           supabase.from('students').select('*').in('id', ids),
-          supabase.from('invoice_lines').select('student_id, cycle_start, amount, invoices!inner(invoice_number, invoice_date, voided)').eq('line_kind', 'subsidy').in('student_id', ids),
+          supabase.from('invoice_lines').select('student_id, cycle_start, amount, item_name, invoices!inner(invoice_number, invoice_date, voided)').eq('line_kind', 'subsidy').in('student_id', ids),
         ])
       : [{ data: [] }, { data: [] }];
     setGrants(gs || []);
@@ -109,7 +109,7 @@ export default function SubsidyPage() {
       const s = students[g.student_id] || { id: g.student_id, name: '?' };
       // Invoices inside this grant's period.
       const history = lines
-        .filter((l) => l.student_id === g.student_id && (!g.start_date || l.cycle_start >= g.start_date) && (!g.end_date || l.cycle_start <= g.end_date))
+        .filter((l) => l.student_id === g.student_id && (!g.start_date || l.cycle_start >= g.start_date) && (!g.end_date || l.cycle_start <= g.end_date) && sameGrant(l.item_name, g.name))
         .map((l) => ({ cycle: l.cycle_start, amount: round2(-Number(l.amount || 0)), number: l.invoices?.invoice_number, date: l.invoices?.invoice_date }))
         .sort((a, b) => ((a.cycle || '') < (b.cycle || '') ? -1 : 1));
       const used = round2(history.reduce((n, h) => n + h.amount, 0));
