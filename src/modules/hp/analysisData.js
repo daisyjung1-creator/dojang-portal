@@ -89,12 +89,30 @@ export const emptyGap = (questions = DEFAULT_GAP_QUESTIONS) => ({
 export const newGapRow = gapRow;
 
 // ---- SWOT ----
+// [key, label, side, question, examples by discipline]
 export const SWOT_BOXES = [
-  ['s', 'Strengths', 'What do I do well? What do coaches say I am good at?'],
-  ['w', 'Weaknesses', 'What do I need to improve? Where do I lose points?'],
-  ['o', 'Opportunities', 'Upcoming events, camps, training partners, rule changes I can use.'],
-  ['t', 'Threats', 'Opponents, injuries, weight, school, nerves — what could stop me?'],
+  ['s', 'Strengths', 'internal', 'What am I good at? What helps me win?', {
+    sparring: 'e.g. fast front leg, good cardio, calm in round 3, strong head kicks',
+    poomsae: 'e.g. strong stances, good balance, sharp power, clear rhythm',
+  }],
+  ['w', 'Weaknesses', 'internal', 'What do I need to fix? Where do I lose points?', {
+    sparring: 'e.g. drop my guard after kicking, slow back leg, get gamjeom for going out',
+    poomsae: 'e.g. low kicks, wobble on one leg, rush the tempo, nerves in front of judges',
+  }],
+  ['o', 'Opportunities', 'external', 'What around me can I use to get better?', {
+    sparring: 'e.g. training camp coming up, new sparring partners, a tournament to practise at',
+    poomsae: 'e.g. a seminar with a poomsae coach, a local tournament to practise at, a strong teammate to train with',
+  }],
+  ['t', 'Threats', 'external', 'What around me could get in my way?', {
+    sparring: 'e.g. a tough opponent in my division, moving up a weight class, exams, injuries',
+    poomsae: 'e.g. strong athletes in my division, new rules or new poomsae, exams, little practice time',
+  }],
 ];
+
+export const SWOT_SIDES = {
+  internal: { title: 'Internal — about ME', text: 'Things inside you that you can control and change: your skills, body, habits and mindset.' },
+  external: { title: 'External — AROUND me', text: 'Things outside you that you can\'t control, but can plan for: opponents, events, coaches, rules, school and life.' },
+};
 export const emptySwot = () => ({ s: '', w: '', o: '', t: '' });
 
 export const emptyData = (kind, gapQuestions) => (kind === 'poomsae_player' ? emptyPoomsae() : kind === 'sparring_gap' ? emptyGap(gapQuestions) : emptySwot());

@@ -124,7 +124,7 @@ export default function AnalysisFormPage() {
       </Section>
 
       <Section n={n++} title={form.kind === 'poomsae_player' ? 'Score each quality from 1 to 10' : form.kind === 'sparring_gap' ? 'Fill in each factor' : 'Fill in all four boxes'}>
-        <AnalysisBody kind={form.kind} data={data} onChange={setData} opp1={opp1.trim()} opp2={opp2.trim()} />
+        <AnalysisBody kind={form.kind} discipline={form.discipline} data={data} onChange={setData} opp1={opp1.trim()} opp2={opp2.trim()} />
       </Section>
 
       <input value={trap} onChange={(e) => setTrap(e.target.value)} tabIndex={-1} autoComplete="off" aria-hidden="true"

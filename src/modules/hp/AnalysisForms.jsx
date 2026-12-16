@@ -1,7 +1,7 @@
 import React from 'react';
 import { Plus, X } from 'lucide-react';
 import {
-  GAP_FACTORS, GAP_LEGEND, PLAYERS, POOMSAE_QUALITIES, SWOT_BOXES, gapAverages, isFixedFactor, newGapRow, UNKNOWN,
+  GAP_FACTORS, GAP_LEGEND, PLAYERS, POOMSAE_QUALITIES, SWOT_BOXES, SWOT_SIDES, gapAverages, isFixedFactor, newGapRow, UNKNOWN,
 } from './analysisData';
 
 // Form bodies shared by the public /analysis page and the coach's review screen.
@@ -312,32 +312,62 @@ const lbl = { fontSize: 12, color: soft, marginBottom: 4 };
 const SWOT_TINT = { s: 'var(--dp-success-tint)', w: 'var(--dp-danger-tint)', o: 'var(--dp-info-tint, #E7EEF5)', t: 'var(--dp-warning-tint)' };
 const SWOT_INK = { s: 'var(--dp-success)', w: 'var(--dp-danger)', o: 'var(--dp-info)', t: 'var(--dp-warning)' };
 
-export function SwotForm({ data, onChange, readOnly }) {
+function SwotBox({ k, label, question, example, data, onChange, readOnly }) {
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 10 }}>
-      {SWOT_BOXES.map(([k, label, hint]) => (
-        <div key={k} style={{ background: SWOT_TINT[k], borderRadius: 12, padding: 14 }}>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 6 }}>
-            <span style={{ fontSize: 22, fontWeight: 800, color: SWOT_INK[k], fontFamily: 'var(--dp-font-display)' }}>{k.toUpperCase()}</span>
-            <span style={{ fontSize: 15, fontWeight: 700, color: SWOT_INK[k] }}>{label}</span>
+    <div style={{ background: SWOT_TINT[k], borderRadius: 12, padding: 14 }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 6 }}>
+        <span style={{ fontSize: 22, fontWeight: 800, color: SWOT_INK[k], fontFamily: 'var(--dp-font-display)' }}>{k.toUpperCase()}</span>
+        <span style={{ fontSize: 15, fontWeight: 700, color: SWOT_INK[k] }}>{label}</span>
+      </div>
+      {readOnly ? (
+        <div style={{ whiteSpace: 'pre-wrap', fontSize: 14, minHeight: 20 }}>{data[k] || '—'}</div>
+      ) : (
+        <>
+          <div style={{ fontSize: 14, color: ink, fontWeight: 600 }}>{question}</div>
+          <div style={{ fontSize: 13, color: soft, margin: '2px 0 8px' }}>{example}</div>
+          <textarea value={data[k] || ''} onChange={(e) => onChange({ ...data, [k]: e.target.value })} rows={5}
+            placeholder="One idea per line" style={{ ...field, resize: 'vertical' }} />
+        </>
+      )}
+    </div>
+  );
+}
+
+export function SwotForm({ data, onChange, readOnly, discipline = 'sparring' }) {
+  return (
+    <div style={{ display: 'grid', gap: 18 }}>
+      {!readOnly && (
+        <div style={{ background: '#fff', border: `1px solid ${line}`, borderRadius: 12, padding: 14, fontSize: 14, lineHeight: 1.5 }}>
+          <div style={{ fontWeight: 700, marginBottom: 6 }}>How SWOT works</div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '4px 10px' }}>
+            <b>S + W</b><span><b>Internal</b> — about you. Things you can control and work on in training.</span>
+            <b>O + T</b><span><b>External</b> — around you. Things you can't control, but can get ready for.</span>
           </div>
-          {readOnly ? (
-            <div style={{ whiteSpace: 'pre-wrap', fontSize: 14, minHeight: 20 }}>{data[k] || '—'}</div>
-          ) : (
-            <>
-              <div style={{ fontSize: 13, color: soft, marginBottom: 6 }}>{hint}</div>
-              <textarea value={data[k] || ''} onChange={(e) => onChange({ ...data, [k]: e.target.value })} rows={5}
-                placeholder="One idea per line" style={{ ...field, resize: 'vertical' }} />
-            </>
-          )}
+          <div style={{ color: soft, marginTop: 8 }}>
+            Quick test: if you can change it by training harder or smarter, it's internal (S or W). If it would be there even if you didn't exist, it's external (O or T).
+          </div>
         </div>
+      )}
+      {['internal', 'external'].map((side) => (
+        <section key={side}>
+          <div style={{ marginBottom: 8 }}>
+            <div style={{ fontSize: 16, fontWeight: 700 }}>{SWOT_SIDES[side].title}</div>
+            {!readOnly && <div style={{ fontSize: 13, color: soft }}>{SWOT_SIDES[side].text}</div>}
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 10 }}>
+            {SWOT_BOXES.filter((b) => b[2] === side).map(([k, label, , question, ex]) => (
+              <SwotBox key={k} k={k} label={label} question={question} example={ex[discipline] || ex.sparring}
+                data={data} onChange={onChange} readOnly={readOnly} />
+            ))}
+          </div>
+        </section>
       ))}
     </div>
   );
 }
 
-export function AnalysisBody({ kind, data, onChange, opp1, opp2, readOnly }) {
+export function AnalysisBody({ kind, discipline, data, onChange, opp1, opp2, readOnly }) {
   if (kind === 'poomsae_player') return <PoomsaeForm data={data} onChange={onChange} opp1={opp1} opp2={opp2} readOnly={readOnly} />;
   if (kind === 'sparring_gap') return <GapForm data={data} onChange={onChange} opp1={opp1} opp2={opp2} readOnly={readOnly} />;
-  return <SwotForm data={data} onChange={onChange} readOnly={readOnly} />;
+  return <SwotForm data={data} onChange={onChange} readOnly={readOnly} discipline={discipline} />;
 }

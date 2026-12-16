@@ -184,7 +184,7 @@ function ReviewModal({ analysis, athletes, onClose, onSaved }) {
           )}
         </div>
         {isNew && <div style={{ fontSize: 13, color: 'var(--dp-ink-soft)' }}>You can fix any score or text before approving.</div>}
-        <AnalysisBody kind={analysis.kind} data={data} onChange={setData} opp1={opp1} opp2={opp2} readOnly={!edit} />
+        <AnalysisBody kind={analysis.kind} discipline={analysis.discipline} data={data} onChange={setData} opp1={opp1} opp2={opp2} readOnly={!edit} />
         <label>
           <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>Coach note</div>
           {edit ? (
@@ -222,7 +222,7 @@ export function AthleteAnalyses({ athlete }) {
             </button>
             {on && (
               <div style={{ padding: '4px 16px 16px', display: 'grid', gap: 12 }}>
-                <AnalysisBody kind={a.kind} data={a.data} opp1={a.opponent1} opp2={a.opponent2} readOnly />
+                <AnalysisBody kind={a.kind} discipline={a.discipline} data={a.data} opp1={a.opponent1} opp2={a.opponent2} readOnly />
                 {a.coach_note && <div style={{ background: 'var(--hp-orange-tint)', borderRadius: 8, padding: 10, fontSize: 14 }}><b>Coach note: </b>{a.coach_note}</div>}
               </div>
             )}
