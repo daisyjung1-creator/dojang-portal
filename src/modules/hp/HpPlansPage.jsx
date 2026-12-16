@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, CalendarDays, Pencil, Check } from 'lucide-react';
+import { ChevronLeft, CalendarDays, Pencil, Check, UserPlus } from 'lucide-react';
 import { styles } from '../../lib/uiStyles';
 import YtpGrid, { YtpLegend } from './YtpGrid';
 import WeeklyCheck from './WeeklyCheck';
@@ -9,6 +9,7 @@ import WeightPanel, { WeightChip, todayIso } from './WeightPanel';
 import CompetitionsPanel from './CompetitionsPanel';
 import TaperChecklists from './TaperChecklists';
 import AnalysisPanel, { AthleteAnalyses } from './AnalysisPanel';
+import AddAthleteModal from './AddAthleteModal';
 import { keyCompetitions, loadWeights, weightStatus } from './hpWeight';
 import { AREAS, CODE_LABELS, currentWeekNo, loadOverview, loadPlan, nextEvent, shortDate, swapRows } from './ytpData';
 import { AddRowEditor, CellEditor, EventsEditor, NumbersEditor, PhaseEditor, RowEditor } from './YtpEditors';
@@ -35,6 +36,7 @@ export default function HpPlansPage() {
   const [error, setError] = useState('');
   const [selectedId, setSelectedId] = useState(null);
   const [tab, setTab] = useState('athletes');
+  const [adding, setAdding] = useState(false);
 
   const [weights, setWeights] = useState([]);
   const reloadOverview = () => loadOverview().then((o) => {
@@ -61,6 +63,12 @@ export default function HpPlansPage() {
                 {nowWeek ? ` · Week ${nowWeek} of ${season.weeks}` : ''}
               </p>
             </div>
+            {tab === 'athletes' && (
+              <button type="button" className="dp-btn dp-btn-primary" onClick={() => setAdding(true)}
+                style={{ background: HP_ORANGE, borderColor: HP_ORANGE, color: 'var(--dp-paper)' }}>
+                <UserPlus size={16} /> Add athlete
+              </button>
+            )}
           </div>
           <div style={{ display: 'flex', gap: 4, marginBottom: 16, borderBottom: '1px solid var(--dp-line)' }}>
             {[['athletes', 'Athletes'], ['weekly', 'Weekly Check'], ['tests', 'Fitness Tests'], ['taper', 'Taper'], ['analysis', 'Analysis']].map(([id, l]) => (
@@ -76,6 +84,10 @@ export default function HpPlansPage() {
           {tab === 'taper' && <TaperChecklists overview={overview} nowWeek={nowWeek} />}
           {tab === 'analysis' && <AnalysisPanel athletes={overview.athletes} />}
         </>
+      )}
+      {adding && overview && (
+        <AddAthleteModal athletes={overview.athletes} season={season} onClose={() => setAdding(false)}
+          onAdded={(id) => { setAdding(false); reloadOverview().then(() => setSelectedId(id)); }} />
       )}
       {overview && selected && (
         <AthletePlan athlete={selected} season={season} nowWeek={nowWeek} onAthleteChanged={reloadOverview}
@@ -160,11 +172,12 @@ function AthletePlan({ athlete, season, nowWeek, onBack, onAthleteChanged }) {
   const [view, setView] = useState('plan');
   const [editing, setEditing] = useState(null); // { type, payload }
 
-  const reload = () => loadPlan(athlete.plan.id).then(setPlan).catch((e) => setError(e.message || String(e)));
+  const planId = athlete.plan?.id;
+  const reload = () => (planId ? loadPlan(planId).then(setPlan).catch((e) => setError(e.message || String(e))) : Promise.resolve());
   useEffect(() => {
     setPlan(null);
     reload();
-  }, [athlete.plan.id]);
+  }, [planId]);
 
   const close = () => setEditing(null);
   const saved = () => { setEditing(null); reload(); };
@@ -214,7 +227,8 @@ function AthletePlan({ athlete, season, nowWeek, onBack, onAthleteChanged }) {
         </div>
       )}
       {error && <div style={{ ...styles.card, padding: 16, color: 'var(--dp-danger)' }}>Couldn't load the plan: {error}</div>}
-      {view === 'plan' && !plan && !error && <div style={{ color: 'var(--dp-ink-soft)' }}>Loading...</div>}
+      {view === 'plan' && !planId && <div style={{ ...styles.card, padding: 16, color: 'var(--dp-ink-soft)' }}>No YTP for this season.</div>}
+      {view === 'plan' && planId && !plan && !error && <div style={{ color: 'var(--dp-ink-soft)' }}>Loading...</div>}
       {view === 'plan' && plan && (
         <>
           <WeekSummary plan={plan} weekNo={selectedWeek} nowWeek={nowWeek} />
@@ -222,7 +236,7 @@ function AthletePlan({ athlete, season, nowWeek, onBack, onAthleteChanged }) {
             plan={plan} nowWeek={nowWeek} selectedWeek={selectedWeek} onSelectWeek={setSelectedWeek}
             editMode={editMode} onEdit={(type, payload) => setEditing({ type, payload })}
           />
-          {editing && <PlanEditor plan={plan} planId={athlete.plan.id} editing={editing} onClose={close} onSaved={saved} />}
+          {editing && <PlanEditor plan={plan} planId={planId} editing={editing} onClose={close} onSaved={saved} />}
           <p style={{ fontSize: 12, color: 'var(--dp-ink-faint)', margin: '8px 2px 0' }}>
             Swipe sideways to see the whole season. Tap a week number to see that week above.
           </p>
