@@ -8,6 +8,7 @@ import TestsPanel from './TestsPanel';
 import WeightPanel, { WeightChip, todayIso } from './WeightPanel';
 import CompetitionsPanel from './CompetitionsPanel';
 import TaperChecklists from './TaperChecklists';
+import AnalysisPanel, { AthleteAnalyses } from './AnalysisPanel';
 import { keyCompetitions, loadWeights, weightStatus } from './hpWeight';
 import { AREAS, CODE_LABELS, currentWeekNo, loadOverview, loadPlan, nextEvent, shortDate, swapRows } from './ytpData';
 import { AddRowEditor, CellEditor, EventsEditor, NumbersEditor, PhaseEditor, RowEditor } from './YtpEditors';
@@ -62,7 +63,7 @@ export default function HpPlansPage() {
             </div>
           </div>
           <div style={{ display: 'flex', gap: 4, marginBottom: 16, borderBottom: '1px solid var(--dp-line)' }}>
-            {[['athletes', 'Athletes'], ['weekly', 'Weekly Check'], ['tests', 'Fitness Tests'], ['taper', 'Taper']].map(([id, l]) => (
+            {[['athletes', 'Athletes'], ['weekly', 'Weekly Check'], ['tests', 'Fitness Tests'], ['taper', 'Taper'], ['analysis', 'Analysis']].map(([id, l]) => (
               <button key={id} type="button" onClick={() => setTab(id)} style={{
                 all: 'unset', cursor: 'pointer', padding: '8px 14px', fontSize: 14, fontWeight: tab === id ? 600 : 400,
                 color: tab === id ? 'var(--dp-ink)' : 'var(--dp-ink-soft)', borderBottom: `2px solid ${tab === id ? HP_ORANGE : 'transparent'}`, marginBottom: -1,
@@ -73,6 +74,7 @@ export default function HpPlansPage() {
           {tab === 'weekly' && season && <WeeklyCheck overview={overview} nowWeek={nowWeek} />}
           {tab === 'tests' && <FitnessTests />}
           {tab === 'taper' && <TaperChecklists overview={overview} nowWeek={nowWeek} />}
+          {tab === 'analysis' && <AnalysisPanel athletes={overview.athletes} />}
         </>
       )}
       {overview && selected && (
@@ -191,7 +193,7 @@ function AthletePlan({ athlete, season, nowWeek, onBack, onAthleteChanged }) {
         )}
       </div>
       <div style={{ display: 'flex', gap: 4, marginBottom: 14, borderBottom: '1px solid var(--dp-line)' }}>
-        {[['plan', 'Plan'], ['tests', 'Tests'], ['weight', 'Weight'], ['comps', 'Competitions']].map(([id, l]) => (
+        {[['plan', 'Plan'], ['tests', 'Tests'], ['weight', 'Weight'], ['comps', 'Competitions'], ['analysis', 'Analysis']].map(([id, l]) => (
           <button key={id} type="button" onClick={() => { setView(id); setEditMode(false); }} style={{
             all: 'unset', cursor: 'pointer', padding: '8px 14px', fontSize: 14, fontWeight: view === id ? 600 : 400,
             color: view === id ? 'var(--dp-ink)' : 'var(--dp-ink-soft)', borderBottom: `2px solid ${view === id ? HP_ORANGE : 'transparent'}`, marginBottom: -1,
@@ -199,6 +201,7 @@ function AthletePlan({ athlete, season, nowWeek, onBack, onAthleteChanged }) {
         ))}
       </div>
       {view === 'tests' && <TestsPanel studentId={athlete.student_id} />}
+      {view === 'analysis' && <AthleteAnalyses athlete={athlete} />}
       {view === 'comps' && (plan
         ? <CompetitionsPanel athlete={athlete} plan={plan} />
         : <div style={{ color: 'var(--dp-ink-soft)' }}>Loading...</div>)}
