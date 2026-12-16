@@ -91,21 +91,21 @@ export const newGapRow = gapRow;
 // ---- SWOT ----
 // [key, label, side, question, examples by discipline]
 export const SWOT_BOXES = [
-  ['s', 'Strengths', 'internal', 'What am I good at? What helps me win?', {
-    sparring: 'e.g. fast front leg, good cardio, calm in round 3, strong head kicks',
-    poomsae: 'e.g. strong stances, good balance, sharp power, clear rhythm',
+  ['s', 'Strengths', 'internal', 'What am I good at — in matches, in training, and as a person?', {
+    sparring: 'e.g. fast front leg, good cardio, never miss practice, work hard even when tired, good teammate, eat and sleep well',
+    poomsae: 'e.g. strong stances, good balance, practise at home, focused in class, patient, take feedback well',
   }],
-  ['w', 'Weaknesses', 'internal', 'What do I need to fix? Where do I lose points?', {
-    sparring: 'e.g. drop my guard after kicking, slow back leg, get gamjeom for going out',
-    poomsae: 'e.g. low kicks, wobble on one leg, rush the tempo, nerves in front of judges',
+  ['w', 'Weaknesses', 'internal', 'What do I need to work on — in matches, in training, and in my habits?', {
+    sparring: 'e.g. drop my guard after kicking, give up when behind, late to class, skip stretching, too much screen time before bed',
+    poomsae: 'e.g. wobble on one leg, rush the tempo, nervous in front of judges, don\'t practise at home, forget to warm up',
   }],
-  ['o', 'Opportunities', 'external', 'What around me can I use to get better?', {
-    sparring: 'e.g. training camp coming up, new sparring partners, a tournament to practise at',
-    poomsae: 'e.g. a seminar with a poomsae coach, a local tournament to practise at, a strong teammate to train with',
+  ['o', 'Opportunities', 'external', 'What around me can help me get better?', {
+    sparring: 'e.g. a training camp, new sparring partners, coaches who give extra help, supportive family, a gym near home, a tournament to practise at',
+    poomsae: 'e.g. a seminar with a poomsae coach, strong teammates to train with, extra open-mat time, family who drives me, a local tournament',
   }],
   ['t', 'Threats', 'external', 'What around me could get in my way?', {
-    sparring: 'e.g. a tough opponent in my division, moving up a weight class, exams, injuries',
-    poomsae: 'e.g. strong athletes in my division, new rules or new poomsae, exams, little practice time',
+    sparring: 'e.g. tough opponents in my division, exams and homework, other sports or activities, long drives, injuries, moving up a weight class',
+    poomsae: 'e.g. strong athletes in my division, new rules or new poomsae, exams and homework, busy family schedule, little practice space',
   }],
 ];
 

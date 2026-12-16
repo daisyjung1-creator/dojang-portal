@@ -344,7 +344,8 @@ export function SwotForm({ data, onChange, readOnly, discipline = 'sparring' }) 
             <b>O + T</b><span><b>External</b> — around you. Things you can't control, but can get ready for.</span>
           </div>
           <div style={{ color: soft, marginTop: 8 }}>
-            Quick test: if you can change it by training harder or smarter, it's internal (S or W). If it would be there even if you didn't exist, it's external (O or T).
+            Think about everything, not just matches: training, practice at home, school, sleep, food, friends and family.
+            Quick test: if it's about you and you can change it yourself, it's internal (S or W). If it's outside you, it's external (O or T).
           </div>
         </div>
       )}
