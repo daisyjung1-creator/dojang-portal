@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, CalendarDays, Pencil, Check, UserPlus } from 'lucide-react';
 import { styles } from '../../lib/uiStyles';
+import { supabase } from '../../supabaseClient';
 import YtpGrid, { YtpLegend } from './YtpGrid';
 import WeeklyCheck from './WeeklyCheck';
 import FitnessTests from './FitnessTests';
@@ -14,6 +15,8 @@ import { keyCompetitions, loadWeights, weightStatus } from './hpWeight';
 import { AREAS, CODE_LABELS, currentWeekNo, loadOverview, loadPlan, nextEvent, shortDate, swapRows } from './ytpData';
 import { AddRowEditor, CellEditor, EventsEditor, NumbersEditor, PhaseEditor, RowEditor } from './YtpEditors';
 import { HP_ORANGE, PHASE_STYLE } from './ytpTheme';
+
+const NO_PLAN = { weeks: [], events: [], rows: [] };
 
 function weeksAway(n) {
   if (n === 0) return 'this week';
@@ -97,11 +100,32 @@ export default function HpPlansPage() {
   );
 }
 
+const TIERS = [['hp', 'HP'], ['national', 'National']];
+
 function AthleteList({ overview, weights, nowWeek, onOpen }) {
   const { athletes } = overview;
+  if (!athletes.length) return <div style={{ ...styles.card, padding: 16, color: 'var(--dp-ink-soft)' }}>No athletes yet.</div>;
+  return (
+    <div style={{ display: 'grid', gap: 22 }}>
+      {TIERS.map(([tier, label]) => {
+        const group = athletes.filter((a) => (a.tier || 'hp') === tier);
+        if (!group.length) return null;
+        return (
+          <section key={tier}>
+            <h2 style={{ fontSize: 15, fontWeight: 600, margin: '0 0 10px', display: 'flex', alignItems: 'center', gap: 8 }}>
+              {label} <span style={{ fontSize: 13, fontWeight: 400, color: 'var(--dp-ink-faint)' }}>{group.length}</span>
+            </h2>
+            <AthleteCards athletes={group} weights={weights} nowWeek={nowWeek} onOpen={onOpen} />
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+function AthleteCards({ athletes, weights, nowWeek, onOpen }) {
   return (
     <>
-      {!athletes.length && <div style={{ ...styles.card, padding: 16, color: 'var(--dp-ink-soft)' }}>No HP athletes yet.</div>}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 12 }}>
         {athletes.map((a) => {
           const week = a.weeks.find((w) => w.week_no === nowWeek);
@@ -115,10 +139,9 @@ function AthleteList({ overview, weights, nowWeek, onOpen }) {
               key={a.id}
               type="button"
               onClick={() => onOpen(a.id)}
-              disabled={!a.plan}
               style={{
-                ...styles.card, padding: '16px 16px 14px', textAlign: 'left', cursor: a.plan ? 'pointer' : 'default',
-                fontFamily: 'inherit', borderTop: `3px solid ${HP_ORANGE}`, display: 'flex', flexDirection: 'column', gap: 10,
+                ...styles.card, padding: '16px 16px 14px', textAlign: 'left', cursor: 'pointer',
+                fontFamily: 'inherit', borderTop: `3px solid ${(a.tier || 'hp') === 'hp' ? HP_ORANGE : 'var(--dp-info)'}`, display: 'flex', flexDirection: 'column', gap: 10,
               }}
             >
               <div>
@@ -127,10 +150,12 @@ function AthleteList({ overview, weights, nowWeek, onOpen }) {
                   {[a.category, a.level].filter(Boolean).join(' · ')}
                 </div>
               </div>
+              {a.plan && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--dp-ink-soft)' }}>
                 {nowWeek ? <>Week {nowWeek} <PhaseChip phase={week?.phase} /></> : 'Outside the season'}
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: 'var(--dp-ink-soft)' }}>
+              )}
+              {a.plan && <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: 'var(--dp-ink-soft)' }}>
                 <CalendarDays size={15} strokeWidth={1.75} color={HP_ORANGE} />
                 {next ? (
                   <span>
@@ -138,7 +163,7 @@ function AthleteList({ overview, weights, nowWeek, onOpen }) {
                     {next.tentative ? ' (tentative)' : ''} · {weeksAway(next.week_no - nowWeek)}
                   </span>
                 ) : 'No upcoming events'}
-              </div>
+              </div>}
               {ws?.latest && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--dp-ink-soft)' }}>
                   Weight <b>{Number(ws.latest.weight_kg)} kg</b>
@@ -146,7 +171,7 @@ function AthleteList({ overview, weights, nowWeek, onOpen }) {
                   <WeightChip result={ws} />
                 </div>
               )}
-              {!a.plan && <div style={{ fontSize: 12, color: 'var(--dp-ink-faint)' }}>No plan for this season</div>}
+              {!a.plan && <div style={{ fontSize: 12, color: 'var(--dp-ink-faint)' }}>No YTP</div>}
             </button>
           );
         })}
@@ -169,10 +194,15 @@ function AthletePlan({ athlete, season, nowWeek, onBack, onAthleteChanged }) {
   const [error, setError] = useState('');
   const [selectedWeek, setSelectedWeek] = useState(nowWeek || 1);
   const [editMode, setEditMode] = useState(false);
-  const [view, setView] = useState('plan');
+  const [view, setView] = useState(athlete.plan ? 'plan' : 'tests');
   const [editing, setEditing] = useState(null); // { type, payload }
 
   const planId = athlete.plan?.id;
+  const shownPlan = planId ? plan : NO_PLAN;
+  const setTier = async (tier) => {
+    const { error: e } = await supabase.from('hp_athletes').update({ tier }).eq('id', athlete.id);
+    if (e) setError(e.message); else onAthleteChanged();
+  };
   const reload = () => (planId ? loadPlan(planId).then(setPlan).catch((e) => setError(e.message || String(e))) : Promise.resolve());
   useEffect(() => {
     setPlan(null);
@@ -193,6 +223,9 @@ function AthletePlan({ athlete, season, nowWeek, onBack, onAthleteChanged }) {
           <p style={styles.subtitle}>
             {[athlete.category, athlete.level, season && `Season ${season.name}`].filter(Boolean).join(' · ')}
           </p>
+          <select className="dp-select" value={athlete.tier || 'hp'} onChange={(e) => setTier(e.target.value)} aria-label="Group" style={{ marginTop: 6 }}>
+            {TIERS.map(([id, l]) => <option key={id} value={id}>{l}</option>)}
+          </select>
         </div>
         {plan && view === 'plan' && (
           <button
@@ -206,7 +239,7 @@ function AthletePlan({ athlete, season, nowWeek, onBack, onAthleteChanged }) {
         )}
       </div>
       <div style={{ display: 'flex', gap: 4, marginBottom: 14, borderBottom: '1px solid var(--dp-line)' }}>
-        {[['plan', 'Plan'], ['tests', 'Tests'], ['weight', 'Weight'], ['comps', 'Competitions'], ['analysis', 'Analysis']].map(([id, l]) => (
+        {[...(planId ? [['plan', 'Plan']] : []), ['tests', 'Tests'], ['weight', 'Weight'], ['comps', 'Competitions'], ['analysis', 'Analysis']].map(([id, l]) => (
           <button key={id} type="button" onClick={() => { setView(id); setEditMode(false); }} style={{
             all: 'unset', cursor: 'pointer', padding: '8px 14px', fontSize: 14, fontWeight: view === id ? 600 : 400,
             color: view === id ? 'var(--dp-ink)' : 'var(--dp-ink-soft)', borderBottom: `2px solid ${view === id ? HP_ORANGE : 'transparent'}`, marginBottom: -1,
@@ -215,11 +248,11 @@ function AthletePlan({ athlete, season, nowWeek, onBack, onAthleteChanged }) {
       </div>
       {view === 'tests' && <TestsPanel studentId={athlete.student_id} />}
       {view === 'analysis' && <AthleteAnalyses athlete={athlete} />}
-      {view === 'comps' && (plan
-        ? <CompetitionsPanel athlete={athlete} plan={plan} />
+      {view === 'comps' && (shownPlan
+        ? <CompetitionsPanel athlete={athlete} plan={shownPlan} />
         : <div style={{ color: 'var(--dp-ink-soft)' }}>Loading...</div>)}
-      {view === 'weight' && (plan
-        ? <WeightPanel athlete={athlete} plan={plan} onAthleteChanged={onAthleteChanged} />
+      {view === 'weight' && (shownPlan
+        ? <WeightPanel athlete={athlete} plan={shownPlan} onAthleteChanged={onAthleteChanged} />
         : <div style={{ color: 'var(--dp-ink-soft)' }}>Loading...</div>)}
       {view === 'plan' && editMode && (
         <div style={{ background: 'var(--hp-orange-tint)', border: `1px solid ${HP_ORANGE}`, borderRadius: 8, padding: '9px 12px', fontSize: 13, color: 'var(--hp-stage-d-text)', marginBottom: 12 }}>

@@ -16,8 +16,13 @@ export default function AddAthleteModal({ athletes, season, onClose, onAdded }) 
   const [name, setName] = useState('');
   const [category, setCategory] = useState('');
   const [level, setLevel] = useState('');
+  const [tier, setTier] = useState('hp');
   const withPlans = athletes.filter((a) => a.plan);
   const [planMode, setPlanMode] = useState(withPlans.length ? 'copy' : 'blank');
+  const pickTier = (t) => {
+    setTier(t);
+    setPlanMode(t === 'national' ? 'none' : withPlans.length ? 'copy' : 'blank');
+  };
   const [copyFrom, setCopyFrom] = useState(withPlans[0]?.plan.id || '');
   const [copyMarks, setCopyMarks] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -43,6 +48,7 @@ export default function AddAthleteModal({ athletes, season, onClose, onAdded }) 
     setBusy(true);
     const { data, error } = await supabase.rpc('add_hp_athlete', {
       p_student_id: studentId, p_name: name.trim(), p_category: category, p_level: level,
+      p_tier: tier, p_plan_mode: season ? planMode : 'none',
       p_copy_from_plan: season && planMode === 'copy' ? copyFrom || null : null,
       p_copy_marks: planMode === 'copy' && copyMarks,
     });
@@ -51,7 +57,7 @@ export default function AddAthleteModal({ athletes, season, onClose, onAdded }) 
   };
 
   return (
-    <Modal title="Add HP athlete" onClose={onClose} maxWidth={560} footer={(
+    <Modal title="Add athlete" onClose={onClose} maxWidth={560} footer={(
       <>
         <button type="button" className="dp-btn" onClick={onClose} disabled={busy}>Cancel</button>
         <button type="button" className="dp-btn dp-btn-primary" onClick={save} disabled={busy || !studentId}
@@ -78,11 +84,29 @@ export default function AddAthleteModal({ athletes, season, onClose, onAdded }) 
               );
             })}
           </div>
-          <div style={{ fontSize: 12, color: 'var(--dp-ink-faint)', marginTop: 4 }}>Students already in HP and withdrawn students aren't listed.</div>
+          <div style={{ fontSize: 12, color: 'var(--dp-ink-faint)', marginTop: 4 }}>Students already on the list and withdrawn students aren't listed.</div>
+        </div>
+
+        <div>
+          <span style={lbl}>Group</span>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+            {[['hp', 'HP', 'High Performance class'], ['national', 'National', 'Not in HP — black belts going to Nationals']].map(([id, t, d]) => {
+              const on = tier === id;
+              return (
+                <button key={id} type="button" onClick={() => pickTier(id)} style={{
+                  all: 'unset', boxSizing: 'border-box', cursor: 'pointer', borderRadius: 8, padding: '9px 11px',
+                  border: `1.5px solid ${on ? HP_ORANGE : 'var(--dp-line)'}`, background: on ? 'var(--hp-orange-tint)' : 'var(--dp-paper)',
+                }}>
+                  <div style={{ fontSize: 14, fontWeight: 600 }}>{t}</div>
+                  <div style={{ fontSize: 12, color: 'var(--dp-ink-soft)' }}>{d}</div>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
-          <label><span style={lbl}>Name shown in HP</span><input className="dp-input" value={name} onChange={(e) => setName(e.target.value)} style={full} /></label>
+          <label><span style={lbl}>Name shown</span><input className="dp-input" value={name} onChange={(e) => setName(e.target.value)} style={full} /></label>
           <label><span style={lbl}>Category</span><input className="dp-input" value={category} onChange={(e) => setCategory(e.target.value)} placeholder="Junior Male -49kg" style={full} /></label>
           <label>
             <span style={lbl}>Level</span>
@@ -117,6 +141,10 @@ export default function AddAthleteModal({ athletes, season, onClose, onAdded }) 
               <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 14 }}>
                 <input type="radio" checked={planMode === 'blank'} onChange={() => setPlanMode('blank')} />
                 Start with a blank plan
+              </label>
+              <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 14 }}>
+                <input type="radio" checked={planMode === 'none'} onChange={() => setPlanMode('none')} />
+                No YTP
               </label>
             </div>
           </div>
