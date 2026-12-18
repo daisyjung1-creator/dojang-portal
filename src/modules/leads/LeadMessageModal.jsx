@@ -64,9 +64,9 @@ export function leadMessage({ lead, kids, kidsport, join = true, book = true, ki
   };
   const cap = (x) => x.charAt(0).toUpperCase() + x.slice(1);
   const hello = lead.guardian_name ? `Hello ${first(lead.guardian_name)},` : 'Hello,';
-  const kidsportText = many
-    ? `please sign up first at ${KIDSPORT_URL} — once you bring in the enrollment forms, we'll give you the Proof of Enrollment and the info you need to apply.`
-    : `please sign up first at ${KIDSPORT_URL} — once you bring in the enrollment form, we'll give you the Proof of Enrollment and the info you need to apply.`;
+  // KidSport: family makes a KidSport account first; once they register with us
+  // online, we email the Proof of Enrollment for their application.
+  const kidsportText = `please create a KidSport account first at ${KIDSPORT_URL} — once you've registered online${join ? ' (link above)' : ` at ${JOIN_LINK}`}, we'll email you the Proof of Enrollment for your application.`;
   if (kind === 'text') {
     const offer =
       (groups.length === 1
