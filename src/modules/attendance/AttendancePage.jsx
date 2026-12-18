@@ -26,6 +26,8 @@ const classOrder = (c) => {
   return i < 0 ? 100 : i;
 };
 
+const tm = (t) => { const [h, m] = String(t || '').split(':').map(Number); return `${((h + 11) % 12) + 1}:${String(m || 0).padStart(2, '0')}`; };
+
 export default function AttendancePage() {
   const { isAdmin } = useAuth();
   const [students, setStudents] = useState([]);
@@ -499,19 +501,31 @@ export default function AttendancePage() {
   // No classes that day (holiday, belt testing…): nobody is expected, nothing
   // is marked absent. For a day that already passed, the automatic absences
   // (and, if ticked, absences/excused entered by hand with their makeups) go.
+  // Classes on the schedule for a date (by weekday), in start-time order.
+  const classesOn = (iso) => {
+    if (!iso) return [];
+    const dow = new Date(iso + 'T12:00:00').getDay();
+    const out = [];
+    schedule.filter((c) => c.active !== false && c.weekday === dow).forEach((c) => { if (!out.some((o) => o.class_name === c.class_name)) out.push(c); });
+    return out;
+  };
+  const offAlready = (iso, cls) => cancellations.some((c) => c.date === iso && (!c.class_name || c.class_name === cls));
   async function saveDayOff() {
     const f = dayOff;
     if (!f.date) return setDayOff({ ...f, msg: 'Pick a date.' });
-    const cls = f.all ? null : f.class_name;
-    if (!cls && !f.all) return setDayOff({ ...f, msg: 'Pick a class.' });
+    const all = f.mode === 'all';
+    const picked = all ? [] : f.picked.filter((c) => !offAlready(f.date, c));
+    if (!all && !picked.length) return setDayOff({ ...f, msg: f.mode === 'one' ? 'Pick a class.' : 'Pick one or more classes.' });
     const reason = (f.reason === 'Other' ? f.other : f.reason).trim() || null;
-    const { data, error } = await supabase.from('class_cancellations').insert({ date: f.date, class_name: cls, reason }).select().single();
+    const ins = all ? [{ date: f.date, class_name: null, reason }] : picked.map((c) => ({ date: f.date, class_name: c, reason }));
+    const { data, error } = await supabase.from('class_cancellations').insert(ins).select();
     if (error) return setDayOff({ ...f, msg: error.message });
-    setCancellations((prev) => [...prev, data]);
-    const hit = (r) => r.date === f.date && (!cls || r.class_name === cls);
+    setCancellations((prev) => [...prev, ...(data || [])]);
+    const inCls = (name) => all || picked.includes(name);
+    const hit = (r) => r.date === f.date && inCls(r.class_name);
     const recs = attendance.filter((r) => hit(r) && (r.auto ? r.status === 'absent' : f.removeManual && ['absent', 'excused'].includes(r.status)));
     if (recs.length) await supabase.from('attendance').delete().in('id', recs.map((r) => r.id));
-    const mks = makeupRecords.filter((m) => m.absence_date === f.date && (!cls || m.class_name === cls) && m.status === 'pending' && recs.some((r) => r.student_id === m.student_id && r.class_name === m.class_name));
+    const mks = makeupRecords.filter((m) => m.absence_date === f.date && inCls(m.class_name) && m.status === 'pending' && recs.some((r) => r.student_id === m.student_id && r.class_name === m.class_name));
     if (mks.length) await supabase.from('makeup_records').delete().in('id', mks.map((m) => m.id));
     setAttendance((prev) => prev.filter((r) => !recs.some((x) => x.id === r.id)));
     setMakeupRecords((prev) => prev.filter((m) => !mks.some((x) => x.id === m.id)));
@@ -624,7 +638,7 @@ export default function AttendancePage() {
               <option value="name">Name</option>
             </select>
             <div style={{ flex: 1 }} />
-            {isAdmin && <button className="dp-btn" onClick={() => setDayOff({ date: checkinDate, all: true, class_name: classes[0] || '', reason: 'Holiday', other: '', removeManual: true, msg: '' })}>
+            {isAdmin && <button className="dp-btn" onClick={() => setDayOff({ date: checkinDate, mode: 'all', picked: [], reason: 'Holiday', other: '', removeManual: true, msg: '' })}>
               <CalendarX size={14} /> Day off / no classes
             </button>}
             <button className="dp-btn" onClick={() => setAbsenceModal({ student_id: '', from: checkinDate, to: checkinDate, kind: 'excused', note: '', skip: {}, msg: '' })}>
@@ -1208,8 +1222,8 @@ export default function AttendancePage() {
 
       {dayOff && (() => {
         const f = dayOff;
-        const cls = f.all ? null : f.class_name;
-        const hit = (r) => r.date === f.date && (!cls || r.class_name === cls);
+        const dayCls = classesOn(f.date);
+        const hit = (r) => r.date === f.date && (f.mode === 'all' || f.picked.includes(r.class_name));
         const auto = attendance.filter((r) => hit(r) && r.auto && r.status === 'absent').length;
         const manual = attendance.filter((r) => hit(r) && !r.auto && ['absent', 'excused'].includes(r.status)).length;
         const set = (patch) => setDayOff({ ...f, ...patch, msg: '' });
@@ -1226,17 +1240,33 @@ export default function AttendancePage() {
             }
           >
             <p style={{ fontSize: 13, color: 'var(--dp-ink-soft)', margin: '0 0 12px' }}>No attendance that day: nobody is expected or marked absent, and trial bookings skip it.</p>
-            <Field label="Date"><input type="date" className="dp-input" value={f.date} onChange={(e) => set({ date: e.target.value })} /></Field>
+            <Field label="Date"><input type="date" className="dp-input" value={f.date} onChange={(e) => set({ date: e.target.value, picked: [] })} /></Field>
             <Field label="Which classes">
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                <label style={{ display: 'flex', gap: 5, alignItems: 'center', fontSize: 13.5 }}><input type="radio" checked={f.all} onChange={() => set({ all: true })} /> All classes</label>
-                <label style={{ display: 'flex', gap: 5, alignItems: 'center', fontSize: 13.5 }}><input type="radio" checked={!f.all} onChange={() => set({ all: false })} /> One class</label>
-                {!f.all && (
-                  <select className="dp-select" value={f.class_name} onChange={(e) => set({ class_name: e.target.value })}>
-                    {classes.map((c) => <option key={c} value={c}>{c}</option>)}
-                  </select>
-                )}
+              <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
+                {[['all', 'All classes'], ['one', 'One class'], ['multi', 'Multiple classes']].map(([m, l]) => (
+                  <label key={m} style={{ display: 'flex', gap: 5, alignItems: 'center', fontSize: 13.5 }}><input type="radio" checked={f.mode === m} onChange={() => set({ mode: m, picked: m === 'one' ? f.picked.slice(0, 1) : f.picked })} /> {l}</label>
+                ))}
               </div>
+              {f.mode !== 'all' && f.date && (
+                dayCls.length === 0 ? (
+                  <div style={{ fontSize: 13, color: 'var(--dp-ink-faint)', marginTop: 8 }}>No classes on the schedule that day.</div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 10 }}>
+                    {dayCls.map((c) => {
+                      const off = offAlready(f.date, c.class_name);
+                      const on = f.picked.includes(c.class_name);
+                      const toggle = () => set({ picked: f.mode === 'one' ? [c.class_name] : on ? f.picked.filter((x) => x !== c.class_name) : [...f.picked, c.class_name] });
+                      return (
+                        <label key={c.class_name} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13.5, padding: '7px 10px', border: '1px solid var(--dp-line, #E2DFD6)', borderRadius: 8, opacity: off ? 0.5 : 1, cursor: off ? 'default' : 'pointer', background: on ? 'var(--dp-paper, #F6F4EE)' : 'transparent' }}>
+                          <input type={f.mode === 'one' ? 'radio' : 'checkbox'} name="dayoff-class" disabled={off} checked={on && !off} onChange={toggle} />
+                          <span style={{ flex: 1 }}>{c.class_name}</span>
+                          <span style={{ fontSize: 12.5, color: 'var(--dp-ink-faint)' }}>{off ? 'Already off' : `${tm(c.start_time)}–${tm(c.end_time)}`}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )
+              )}
             </Field>
             <Field label="Reason">
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
