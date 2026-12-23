@@ -1,3 +1,4 @@
+import { nowEdm } from '../../lib/edmontonTime.js';
 import React, { useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import { Plus, Printer, Trash2, Pencil, Check, ChevronDown, ChevronRight, ChevronLeft, AlertTriangle, Mail, Download } from 'lucide-react';
@@ -137,7 +138,7 @@ const addDays = (iso, n) => {
 };
 const daysBetween = (a, b) => Math.round((new Date(b + 'T00:00:00') - new Date(a + 'T00:00:00')) / 86400000);
 function monthRange(offset = -1) {
-  const d = new Date();
+  const d = nowEdm();
   const m = new Date(d.getFullYear(), d.getMonth() + offset, 1);
   const end = new Date(m.getFullYear(), m.getMonth() + 1, 0);
   return { from: `${m.getFullYear()}-${pad(m.getMonth() + 1)}-01`, to: `${end.getFullYear()}-${pad(end.getMonth() + 1)}-${pad(end.getDate())}` };
@@ -271,7 +272,7 @@ function RunPayroll({ employees, slips, onSaved, onError }) {
   );
   const suggestedEnd = () => {
     if (lastBi) return lastBi.period_end;
-    const t = new Date();
+    const t = nowEdm();
     return addDays(localISO(t), -(((t.getDay() + 1) % 7) || 7));
   };
   const [biEnd, setBiEnd] = useState(suggestedEnd);

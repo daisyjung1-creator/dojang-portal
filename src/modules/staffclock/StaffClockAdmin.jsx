@@ -1,3 +1,4 @@
+import { toEdm, nowEdm } from '../../lib/edmontonTime.js'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Users, Calendar, BarChart3, StickyNote, Plus, X, Trash2, ChevronLeft, ChevronRight, Pencil, Download, Settings, AlertTriangle, Bell, Repeat, History, Check as CheckIcon, Zap, Copy, Mail, Star, Eye, EyeOff, Banknote, Eraser, Ban, Paintbrush } from 'lucide-react'
 import PayHoursTab from './PayHoursTab'
@@ -477,7 +478,7 @@ function ScheduleTab({ employees, colorMap }) {
   // Presets = the shift times used most in the last 3 months (plus the usual ones).
   useEffect(() => {
     (async () => {
-      const since = new Date(); since.setDate(since.getDate() - 90)
+      const since = nowEdm(); since.setDate(since.getDate() - 90)
       const { data } = await supabase.from('schedule').select('start_time, end_time').gte('date', todayStr(since))
       const counts = {}
       ;(data || []).forEach((r) => { if (r.end_time > r.start_time) { const k = `${r.start_time}|${r.end_time}`; counts[k] = (counts[k] || 0) + 1 } })
@@ -488,14 +489,14 @@ function ScheduleTab({ employees, colorMap }) {
   }, [])
 
   const weekDates = useMemo(() => {
-    const today = new Date()
+    const today = nowEdm()
     const dow = today.getDay()
     const monday = new Date(today)
     monday.setDate(today.getDate() - ((dow + 6) % 7) + weekOffset * 7)
     return Array.from({ length: 7 }, (_, i) => { const d = new Date(monday); d.setDate(monday.getDate() + i); return d })
   }, [weekOffset])
 
-  const monthBase = new Date(); monthBase.setDate(1); monthBase.setMonth(monthBase.getMonth() + monthOffset)
+  const monthBase = nowEdm(); monthBase.setDate(1); monthBase.setMonth(monthBase.getMonth() + monthOffset)
   const monthDates = useMemo(() => getMonthDates(monthBase.getFullYear(), monthBase.getMonth()), [monthOffset])
 
   const columns = view === 'week' ? weekDates : monthDates
@@ -1627,7 +1628,7 @@ function HoursTab({ employees }) {
   const [loading, setLoading] = useState(true)
   const [editingEntry, setEditingEntry] = useState(null)
 
-  const base = new Date(); base.setDate(1); base.setMonth(base.getMonth() + monthOffset)
+  const base = nowEdm(); base.setDate(1); base.setMonth(base.getMonth() + monthOffset)
   const year = base.getFullYear(); const month = base.getMonth()
   const nameById = useMemo(() => Object.fromEntries(employees.map((e) => [e.id, e.name])), [employees])
   const colorById = useMemo(() => Object.fromEntries(employees.map((e, i) => [e.id, colorForIndex(i)])), [employees])
@@ -1676,8 +1677,8 @@ function HoursTab({ employees }) {
       const mins = e.clock_out ? minutesBetween(e.clock_in, e.clock_out) : null
       const lateMins = getLateMinutes(e.clock_in, scheduleMap[`${e.employee_id}_${e.date}`]?.start_time, e.date)
       const overtimeMins = mins !== null ? getOvertimeMinutes(mins) : 0
-      const ci = new Date(e.clock_in)
-      const co = e.clock_out ? new Date(e.clock_out) : null
+      const ci = toEdm(e.clock_in)
+      const co = e.clock_out ? toEdm(e.clock_out) : null
       return {
         Employee: nameById[e.employee_id] || 'Unknown',
         Date: e.date,
@@ -1779,7 +1780,7 @@ function HoursTab({ employees }) {
                       {e.edited_by_admin && <EditedTag />}
                     </div>
                     <div className="mono" style={{ fontSize: 12, color: COLORS.textFaint }}>
-                      {formatClockTime(new Date(e.clock_in))} – {e.clock_out ? formatClockTime(new Date(e.clock_out)) : 'in progress'}
+                      {formatClockTime(toEdm(e.clock_in))} – {e.clock_out ? formatClockTime(toEdm(e.clock_out)) : 'in progress'}
                     </div>
                     {payNote && (
                       <div style={{ fontSize: 12, color: COLORS.teal, fontWeight: 600, marginTop: 2 }}>
@@ -1859,11 +1860,11 @@ function FixEntryModal({ entry, employeeName, onClose, onDone }) {
   return (
     <Modal title={`Fix entry · ${employeeName}`} onClose={onClose}>
       <label>
-        <div style={{ fontSize: 12, color: COLORS.textMuted, marginBottom: 4 }}>Clock in</div>
+        <div style={{ fontSize: 12, color: COLORS.textMuted, marginBottom: 4 }}>Clock in (Edmonton time)</div>
         <input type="datetime-local" lang="en-US" value={clockIn} onChange={(e) => setClockIn(e.target.value)} style={{ ...inputStyle, marginBottom: 14 }} />
       </label>
       <label>
-        <div style={{ fontSize: 12, color: COLORS.textMuted, marginBottom: 4 }}>Clock out (leave blank if still working)</div>
+        <div style={{ fontSize: 12, color: COLORS.textMuted, marginBottom: 4 }}>Clock out (Edmonton time — leave blank if still working)</div>
         <input type="datetime-local" lang="en-US" value={clockOut} onChange={(e) => setClockOut(e.target.value)} style={{ ...inputStyle, marginBottom: 18 }} />
       </label>
       {saveError && <div style={{ background: `${COLORS.rust}14`, color: COLORS.rust, borderRadius: 10, padding: '10px 14px', fontSize: 13, fontWeight: 700, marginBottom: 14 }}>{saveError}</div>}
@@ -1885,8 +1886,8 @@ function AlertsTab({ employees }) {
 
   const refresh = async () => {
     setLoading(true)
-    const to = new Date()
-    const from = new Date(); from.setDate(from.getDate() - 14)
+    const to = nowEdm()
+    const from = nowEdm(); from.setDate(from.getDate() - 14)
     const fromStr = todayStr(from); const toStr = todayStr(to)
     const [entriesRes, scheduleRes] = await Promise.all([
       supabase.from('entries').select('*').gte('date', fromStr).lte('date', toStr).order('date', { ascending: false }),
@@ -2057,7 +2058,7 @@ function LogTab({ employees }) {
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {logs.map((log) => {
-            const t = new Date(log.created_at)
+            const t = toEdm(log.created_at)
             return (
               <div key={log.id} style={{ background: '#FFF', border: `1px solid ${COLORS.cardLine}`, borderRadius: 12, padding: '12px 16px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4, flexWrap: 'wrap' }}>
@@ -2093,7 +2094,7 @@ function NotesTab({ employees, colorMap, unreadNotes, markNotesRead }) {
   const [unreadReplyText, setUnreadReplyText] = useState('')
   const nameById = useMemo(() => Object.fromEntries(employees.map((e) => [e.id, e.name])), [employees])
 
-  const date = new Date(); date.setDate(date.getDate() + dateOffset)
+  const date = nowEdm(); date.setDate(date.getDate() + dateOffset)
   const dateStr = todayStr(date)
 
   const refresh = async () => {
@@ -2245,7 +2246,7 @@ function NotesTab({ employees, colorMap, unreadNotes, markNotesRead }) {
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {threads.map((n) => {
-            const t = new Date(n.created_at)
+            const t = toEdm(n.created_at)
             return (
               <div key={n.id} style={{ background: '#FFF', border: `1px solid ${COLORS.cardLine}`, borderRadius: 12, padding: 14 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
@@ -2260,7 +2261,7 @@ function NotesTab({ employees, colorMap, unreadNotes, markNotesRead }) {
                 {n.replies.length > 0 && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginLeft: 14, paddingLeft: 12, borderLeft: `2px solid ${COLORS.cardLine}`, marginBottom: 10 }}>
                     {n.replies.map((r) => {
-                      const rt = new Date(r.created_at)
+                      const rt = toEdm(r.created_at)
                       return (
                         <div key={r.id}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 3 }}>

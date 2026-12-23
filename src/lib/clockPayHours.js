@@ -1,4 +1,5 @@
 import { supabase } from '../supabaseClient';
+import { edmToDate } from './edmontonTime.js';
 
 // Paid hours from Staff Clock records (used by Staff Clock → Pay Hours and
 // by Payroll). Rules, per clock-in on a day with a scheduled shift:
@@ -11,12 +12,7 @@ export const EARLY_ALLOWANCE_MIN = 15;
 
 const pad = (n) => String(n).padStart(2, '0');
 export const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const at = (date, hhmm) => {
-  const [h, m] = String(hhmm).split(':').map(Number);
-  const d = new Date(`${date}T00:00:00`);
-  d.setHours(h, m || 0, 0, 0);
-  return d;
-};
+const at = edmToDate; // shift times are Edmonton times
 
 export const fmtHours = (mins) => `${Math.floor(mins / 60)}:${pad(Math.round(mins) % 60)}`;
 // "2:30", "2.5" or "150m" → minutes (null if not understood)

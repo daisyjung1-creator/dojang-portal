@@ -1,3 +1,4 @@
+import { toEdm, nowEdm } from '../../lib/edmontonTime.js'
 import React, { useEffect, useMemo, useState } from 'react'
 import { Clock, Calendar, StickyNote, BarChart3, LogOut, ChevronLeft, ChevronRight, Check, AlertTriangle, Repeat, Users, X, Trash2, Check as CheckIcon, Lock, Star } from 'lucide-react'
 import { supabase, notifyEmail } from './clockDb.js'
@@ -6,7 +7,7 @@ import { pad, todayStr, timeStr, DAYS, minutesBetween, fmtHM, getLateMinutes, ge
 
 export default function EmployeePortal({ employee, onLogout }) {
   const [tab, setTab] = useState('clock')
-  const [now, setNow] = useState(new Date())
+  const [now, setNow] = useState(nowEdm())
   const [openEntry, setOpenEntry] = useState(null)
   const [loadingEntry, setLoadingEntry] = useState(true)
   const [toast, setToast] = useState(null)
@@ -38,7 +39,7 @@ export default function EmployeePortal({ employee, onLogout }) {
   useEffect(() => { refreshPendingSwaps() }, [employee.id])
 
   useEffect(() => {
-    const t = setInterval(() => setNow(new Date()), 1000)
+    const t = setInterval(() => setNow(nowEdm()), 1000)
     return () => clearInterval(t)
   }, [])
 
@@ -228,8 +229,8 @@ function Header({ now, name, onLogout }) {
 }
 
 function ClockTab({ now, openEntry, loading, onClockIn, onClockOut, checking }) {
-  const elapsedMins = openEntry ? minutesBetween(openEntry.clock_in, now.toISOString()) : 0
-  const clockInTime = openEntry ? new Date(openEntry.clock_in) : null
+  const elapsedMins = openEntry ? minutesBetween(openEntry.clock_in, new Date().toISOString()) : 0
+  const clockInTime = openEntry ? toEdm(openEntry.clock_in) : null
 
   return (
     <div style={{
@@ -276,7 +277,7 @@ function HoursTab({ employeeId }) {
   const [scheduleMap, setScheduleMap] = useState({})
   const [loading, setLoading] = useState(true)
 
-  const base = new Date(); base.setDate(1); base.setMonth(base.getMonth() + monthOffset)
+  const base = nowEdm(); base.setDate(1); base.setMonth(base.getMonth() + monthOffset)
   const year = base.getFullYear(); const month = base.getMonth()
 
   useEffect(() => {
@@ -343,7 +344,7 @@ function HoursTab({ employeeId }) {
                     {overtimeMins > 0 && <Badge color={COLORS.amber}>Overtime {fmtHM(overtimeMins)}</Badge>}
                   </div>
                   <div className="mono" style={{ fontSize: 12, color: COLORS.textFaint }}>
-                    {formatClockTime(new Date(e.clock_in))} – {e.clock_out ? formatClockTime(new Date(e.clock_out)) : 'in progress'}
+                    {formatClockTime(toEdm(e.clock_in))} – {e.clock_out ? formatClockTime(toEdm(e.clock_out)) : 'in progress'}
                   </div>
                 </div>
                 <div className="mono" style={{ fontWeight: 700, fontSize: 15, color: mins === null ? COLORS.teal : COLORS.navy }}>
@@ -458,14 +459,14 @@ function ScheduleTab({ employee, showToast, refreshPendingSwaps }) {
   const [viewingDay, setViewingDay] = useState(null) // date string, for the read-only team day modal
 
   const weekDates = useMemo(() => {
-    const today = new Date()
+    const today = nowEdm()
     const dow = today.getDay()
     const monday = new Date(today)
     monday.setDate(today.getDate() - ((dow + 6) % 7) + weekOffset * 7)
     return Array.from({ length: 7 }, (_, i) => { const d = new Date(monday); d.setDate(monday.getDate() + i); return d })
   }, [weekOffset])
 
-  const monthBase = new Date(); monthBase.setDate(1); monthBase.setMonth(monthBase.getMonth() + monthOffset)
+  const monthBase = nowEdm(); monthBase.setDate(1); monthBase.setMonth(monthBase.getMonth() + monthOffset)
   const monthGrid = useMemo(() => getMonthGridDates(monthBase.getFullYear(), monthBase.getMonth()), [monthOffset])
 
   const visibleRange = view === 'week'
@@ -1036,7 +1037,7 @@ function NotesTab({ employee, unreadNotes, markNotesRead }) {
   const [unreadReplyText, setUnreadReplyText] = useState('')
   const [noteError, setNoteError] = useState('')
 
-  const date = new Date(); date.setDate(date.getDate() + dateOffset)
+  const date = nowEdm(); date.setDate(date.getDate() + dateOffset)
   const dateStr = todayStr(date)
 
   const refresh = async () => {
@@ -1168,7 +1169,7 @@ function NotesTab({ employee, unreadNotes, markNotesRead }) {
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {threads.map((n) => {
-            const t = new Date(n.created_at)
+            const t = toEdm(n.created_at)
             return (
               <div key={n.id} style={{ background: '#FFF', border: `1px solid ${COLORS.cardLine}`, borderRadius: 12, padding: 14 }}>
                 <NoteAuthorLine author={n.author} time={t} onDelete={n.author === 'employee' ? () => deleteNote(n) : null} />
@@ -1177,7 +1178,7 @@ function NotesTab({ employee, unreadNotes, markNotesRead }) {
                 {n.replies.length > 0 && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginLeft: 14, paddingLeft: 12, borderLeft: `2px solid ${COLORS.cardLine}`, marginBottom: 10 }}>
                     {n.replies.map((r) => {
-                      const rt = new Date(r.created_at)
+                      const rt = toEdm(r.created_at)
                       return (
                         <div key={r.id}>
                           <NoteAuthorLine author={r.author} time={rt} onDelete={r.author === 'employee' ? () => deleteNote(r) : null} />

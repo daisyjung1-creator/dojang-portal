@@ -1,7 +1,9 @@
+import { toEdm, nowEdm, edmToDate } from '../../lib/edmontonTime.js'
+
 export const pad = (n) => String(n).padStart(2, '0')
-export const todayStr = (d = new Date()) =>
+export const todayStr = (d = nowEdm()) =>
   `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
-export const timeStr = (d = new Date()) =>
+export const timeStr = (d = nowEdm()) =>
   `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
 export const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
@@ -36,9 +38,7 @@ export const STANDARD_WORKDAY_MINUTES = 480 // 8 hours
 // scheduledStart like "09:00", dateStr like "2026-08-18"
 export function getLateMinutes(clockInISO, scheduledStart, dateStr) {
   if (!scheduledStart) return 0
-  const [h, m] = scheduledStart.split(':').map(Number)
-  const scheduled = new Date(`${dateStr}T00:00:00`)
-  scheduled.setHours(h, m, 0, 0)
+  const scheduled = edmToDate(dateStr, scheduledStart)
   const actual = new Date(clockInISO)
   const diff = Math.round((actual - scheduled) / 60000)
   return diff > LATE_GRACE_MINUTES ? diff : 0
@@ -48,15 +48,16 @@ export function getOvertimeMinutes(workedMinutes) {
   return workedMinutes > STANDARD_WORKDAY_MINUTES ? workedMinutes - STANDARD_WORKDAY_MINUTES : 0
 }
 
-// datetime-local input <-> ISO helpers (keeps local wall-clock time)
+// datetime-local input <-> ISO helpers (the input always shows Edmonton time)
 export function isoToLocalInput(iso) {
   if (!iso) return ''
-  const d = new Date(iso)
+  const d = toEdm(iso)
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 export function localInputToIso(val) {
   if (!val) return null
-  return new Date(val).toISOString()
+  const [date, time] = val.split('T')
+  return edmToDate(date, time).toISOString()
 }
 
 // ---- Calendar helpers ----

@@ -1,3 +1,5 @@
+import { nowEdm } from './edmontonTime.js';
+
 import { useEffect as _useEffect, useState as _useState } from 'react';
 // Shared helpers for the invoicing module (money, dates, totals, periods).
 
@@ -35,9 +37,9 @@ export function round2(n) {
   return Math.round((Number(n) || 0) * 100 + Number.EPSILON) / 100;
 }
 
-// Today's date in the browser's local time zone (Edmonton), as YYYY-MM-DD.
+// Today's date in Edmonton, as YYYY-MM-DD.
 // (toISOString() would roll over to tomorrow after 6 pm MDT.)
-export function localISO(d = new Date()) {
+export function localISO(d = nowEdm()) {
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');

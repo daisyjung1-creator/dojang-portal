@@ -1,3 +1,4 @@
+import { toEdm, nowEdm } from '../../lib/edmontonTime.js'
 import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, AlertTriangle, RotateCcw, Plus } from 'lucide-react';
 import { loadPayHours, savePayDay, clearPayDay, fmtHours, parseHoursInput, EARLY_ALLOWANCE_MIN } from '../../lib/clockPayHours';
@@ -10,7 +11,7 @@ const dayLabel = (d) => new Date(`${d}T00:00:00`).toLocaleDateString('en-CA', { 
 // month by month. These totals are what Payroll fills in.
 export default function PayHoursTab({ employees }) {
   const [offset, setOffset] = useState(0); // opens on the current month
-  const base = new Date();
+  const base = nowEdm();
   const first = new Date(base.getFullYear(), base.getMonth() + offset, 1);
   const from = `${first.getFullYear()}-${pad(first.getMonth() + 1)}-01`;
   const to = `${first.getFullYear()}-${pad(first.getMonth() + 1)}-${pad(new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate())}`;
@@ -143,7 +144,7 @@ export default function PayHoursTab({ employees }) {
                                 <td style={{ whiteSpace: 'nowrap', fontSize: 13 }}>{d.shift ? `${formatTime12h(d.shift.start_time)}–${formatTime12h(d.shift.end_time)}` : (!d.entries.length && d.override ? 'Added' : '—')}</td>
                                 <td style={{ fontSize: 13 }}>
                                   {d.entries.length ? d.entries.map((e) => (
-                                    <div key={e.id} style={{ whiteSpace: 'nowrap' }}>{formatClockTime(new Date(e.clock_in))}–{e.clock_out ? formatClockTime(new Date(e.clock_out)) : '?'}</div>
+                                    <div key={e.id} style={{ whiteSpace: 'nowrap' }}>{formatClockTime(toEdm(e.clock_in))}–{e.clock_out ? formatClockTime(toEdm(e.clock_out)) : '?'}</div>
                                   )) : '—'}
                                   {d.flags.length > 0 && !d.override && (
                                     <div style={{ color: 'var(--dp-warning)', fontSize: 12, display: 'flex', gap: 4, alignItems: 'center' }}><AlertTriangle size={12} />{d.flags.join(' · ')}</div>

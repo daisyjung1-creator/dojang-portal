@@ -1,3 +1,5 @@
+import { nowEdm } from './edmontonTime.js';
+
 // Billing-cycle date helpers.
 //
 // Each student has a billing anchor date: `billing_start_date` if set,
@@ -20,7 +22,7 @@ function parse(s) {
 }
 
 export function todayISO() {
-  return iso(new Date());
+  return iso(nowEdm());
 }
 
 export function addDaysISO(dateStr, n) {
