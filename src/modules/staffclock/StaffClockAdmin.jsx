@@ -2081,7 +2081,8 @@ function LogTab({ employees }) {
 
 // ---------- Notes (all employees) ----------
 function NotesTab({ employees, colorMap, unreadNotes, markNotesRead }) {
-  const [dateOffset, setDateOffset] = useState(0)
+  const [who, setWho] = useState('all') // everyone together, or one employee
+  const [sendDate, setSendDate] = useState(todayStr())
   const [notes, setNotes] = useState([])
   const [loading, setLoading] = useState(true)
   const [sendTo, setSendTo] = useState('')
@@ -2090,16 +2091,12 @@ function NotesTab({ employees, colorMap, unreadNotes, markNotesRead }) {
   const [replyingTo, setReplyingTo] = useState(null)
   const [replyText, setReplyText] = useState('')
   const [noteError, setNoteError] = useState('')
-  const [unreadReplyingTo, setUnreadReplyingTo] = useState(null)
-  const [unreadReplyText, setUnreadReplyText] = useState('')
   const nameById = useMemo(() => Object.fromEntries(employees.map((e) => [e.id, e.name])), [employees])
 
-  const date = nowEdm(); date.setDate(date.getDate() + dateOffset)
-  const dateStr = todayStr(date)
+  const unreadIds = useMemo(() => new Set((unreadNotes || []).map((n) => n.id)), [unreadNotes])
 
   const refresh = async () => {
-    setLoading(true)
-    const { data, error } = await supabase.from('notes').select('*').eq('date', dateStr).order('created_at')
+    const { data, error } = await supabase.from('notes').select('*').order('created_at', { ascending: false }).limit(1000)
     if (error) {
       setNoteError('Could not load notes — the database may need the latest schema update. See supabase-schema.sql.')
       setNotes([])
@@ -2108,20 +2105,25 @@ function NotesTab({ employees, colorMap, unreadNotes, markNotesRead }) {
     }
     setLoading(false)
   }
-  useEffect(() => { refresh() }, [dateStr])
+  useEffect(() => { refresh() }, [])
   useEffect(() => { if (employees.length > 0 && !sendTo) setSendTo(employees[0].id) }, [employees])
 
   const threads = useMemo(() => {
-    const top = notes.filter((n) => !n.parent_id)
-    return top.map((n) => ({ ...n, replies: notes.filter((r) => r.parent_id === n.id) }))
-  }, [notes])
+    // Newest note first; replies under a note stay oldest first.
+    const top = notes.filter((n) => !n.parent_id && (who === 'all' || n.employee_id === who))
+    return top.map((n) => ({ ...n, replies: notes.filter((r) => r.parent_id === n.id).reverse() }))
+  }, [notes, who])
+
+  const pickWho = (id) => { setWho(id); if (id !== 'all') setSendTo(id) }
+  const stamp = (ts) => { const t = toEdm(ts); return `${DAYS[t.getDay()]} ${t.getMonth() + 1}/${t.getDate()} · ${formatClockTime(t)}` }
+  const dayOf = (d) => { const t = parseLocalDate(d); return `${DAYS[t.getDay()]} ${t.getMonth() + 1}/${t.getDate()}` }
 
   const sendNote = async () => {
     const t = sendText.trim()
-    if (!t || !sendTo) return
+    if (!t || !sendTo || !sendDate) return
     setSending(true)
     setNoteError('')
-    const { error } = await supabase.from('notes').insert({ employee_id: sendTo, date: dateStr, text: t, author: 'admin' })
+    const { error } = await supabase.from('notes').insert({ employee_id: sendTo, date: sendDate, text: t, author: 'admin' })
     setSending(false)
     if (error) {
       setNoteError(`Could not send the note: ${error.message}`)
@@ -2135,7 +2137,7 @@ function NotesTab({ employees, colorMap, unreadNotes, markNotesRead }) {
     const t = replyText.trim()
     if (!t) return
     setNoteError('')
-    const { error } = await supabase.from('notes').insert({ employee_id: thread.employee_id, date: dateStr, text: t, author: 'admin', parent_id: thread.id })
+    const { error } = await supabase.from('notes').insert({ employee_id: thread.employee_id, date: thread.date, text: t, author: 'admin', parent_id: thread.id })
     if (error) {
       setNoteError(`Could not send the reply: ${error.message}`)
       return
@@ -2143,17 +2145,6 @@ function NotesTab({ employees, colorMap, unreadNotes, markNotesRead }) {
     setReplyText(''); setReplyingTo(null)
     if (thread.author === 'employee' && !thread.read) markNotesRead([thread.id])
     refresh()
-  }
-
-  const sendUnreadReply = async (note) => {
-    const t = unreadReplyText.trim()
-    if (!t) return
-    setNoteError('')
-    const { error } = await supabase.from('notes').insert({ employee_id: note.employee_id, date: note.date, text: t, author: 'admin', parent_id: note.id })
-    if (error) { setNoteError(`Could not send the reply: ${error.message}`); return }
-    setUnreadReplyText(''); setUnreadReplyingTo(null)
-    markNotesRead([note.id])
-    if (note.date === dateStr) refresh()
   }
 
   const deleteNote = async (note) => {
@@ -2166,55 +2157,6 @@ function NotesTab({ employees, colorMap, unreadNotes, markNotesRead }) {
 
   return (
     <div>
-      {unreadNotes && unreadNotes.length > 0 && (
-        <div style={{ marginBottom: 24 }}>
-          <div style={{ fontSize: 13, fontWeight: 700, color: COLORS.amber, marginBottom: 10, textTransform: 'uppercase', letterSpacing: 1, display: 'flex', alignItems: 'center', gap: 6 }}>
-            <StickyNote size={14} /> New from employees
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {unreadNotes.map((n) => (
-              <div key={n.id} style={{ background: '#FFF', border: `1px solid ${COLORS.amber}`, borderRadius: 12, padding: 14 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-                  <span style={{ width: 8, height: 8, borderRadius: 999, background: colorMap[n.employee_id] }} />
-                  <span style={{ fontWeight: 700, fontSize: 13 }}>{nameById[n.employee_id] || 'Unknown'}</span>
-                  <span style={{ fontSize: 12, color: COLORS.textFaint }}>{n.date}</span>
-                </div>
-                <div style={{ fontSize: 14, lineHeight: 1.5, color: COLORS.slate, marginBottom: 10 }}>{n.text}</div>
-                {unreadReplyingTo === n.id ? (
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    <input
-                      autoFocus
-                      value={unreadReplyText}
-                      onChange={(e) => setUnreadReplyText(e.target.value)}
-                      onKeyDown={(e) => e.key === 'Enter' && sendUnreadReply(n)}
-                      placeholder="Write a reply…"
-                      style={{ ...inputStyle, flex: 1, padding: '8px 12px', fontSize: 13 }}
-                    />
-                    <button onClick={() => sendUnreadReply(n)} disabled={!unreadReplyText.trim()} style={{
-                      background: unreadReplyText.trim() ? COLORS.amber : '#D1D5DB', color: COLORS.navy, border: 'none',
-                      borderRadius: 8, padding: '0 14px', fontWeight: 700, fontSize: 13,
-                    }}>Send</button>
-                  </div>
-                ) : (
-                  <div style={{ display: 'flex', gap: 14 }}>
-                    <button onClick={() => { setUnreadReplyingTo(n.id); setUnreadReplyText('') }} style={{ background: 'transparent', border: 'none', color: COLORS.teal, fontSize: 12, fontWeight: 700, padding: 0 }}>Reply</button>
-                    <button onClick={() => markNotesRead([n.id])} style={{ background: 'transparent', border: 'none', color: COLORS.textFaint, fontSize: 12, fontWeight: 700, padding: 0 }}>Mark as read</button>
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 16 }}>
-        <button onClick={() => setDateOffset((d) => d - 1)} style={navBtnStyle}><ChevronLeft size={18} /></button>
-        <div style={{ fontSize: 16, fontWeight: 800, minWidth: 190, textAlign: 'center' }}>
-          {DAYS[date.getDay()]}, {date.getMonth() + 1}/{date.getDate()} {dateOffset === 0 && '· Today'}
-        </div>
-        <button onClick={() => setDateOffset((d) => d + 1)} style={navBtnStyle}><ChevronRight size={18} /></button>
-      </div>
-
       {employees.length > 0 && (
         <div style={{ background: '#FFF', border: `1px solid ${COLORS.cardLine}`, borderRadius: 12, padding: 14, marginBottom: 20 }}>
           <div style={{ fontSize: 13, fontWeight: 700, color: COLORS.textMuted, marginBottom: 10 }}>Send a note to an employee</div>
@@ -2222,11 +2164,12 @@ function NotesTab({ employees, colorMap, unreadNotes, markNotesRead }) {
             <select value={sendTo} onChange={(e) => setSendTo(e.target.value)} style={{ ...inputStyle, width: 'auto', flex: '0 0 160px' }}>
               {employees.map((emp) => <option key={emp.id} value={emp.id}>{emp.name}</option>)}
             </select>
+            <input type="date" aria-label="Note date" value={sendDate} onChange={(e) => setSendDate(e.target.value)} style={{ ...inputStyle, width: 'auto', flex: '0 0 150px' }} />
             <input
               value={sendText}
               onChange={(e) => setSendText(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && sendNote()}
-              placeholder={`Note for ${nameById[sendTo] || 'employee'} on ${dateStr}`}
+              placeholder={`Note for ${nameById[sendTo] || 'employee'}`}
               style={{ ...inputStyle, flex: 1, minWidth: 160 }}
             />
             <button onClick={sendNote} disabled={sending || !sendText.trim()} style={{
@@ -2238,22 +2181,32 @@ function NotesTab({ employees, colorMap, unreadNotes, markNotesRead }) {
         </div>
       )}
 
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12, flexWrap: 'wrap' }}>
+        <select aria-label="Show notes from" value={who} onChange={(e) => pickWho(e.target.value)} style={{ ...inputStyle, width: 'auto', background: '#FFF' }}>
+          <option value="all">All employees</option>
+          {employees.map((emp) => <option key={emp.id} value={emp.id}>{emp.name}</option>)}
+        </select>
+        <span style={{ fontSize: 12.5, color: COLORS.textFaint }}>Newest first</span>
+      </div>
+
       {loading ? <div style={{ color: COLORS.textFaint, textAlign: 'center', padding: 40 }}>Loading…</div> : threads.length === 0 ? (
         <div style={{ textAlign: 'center', color: COLORS.textFaint, padding: 40 }}>
           <StickyNote size={28} style={{ marginBottom: 8, opacity: 0.4 }} />
-          <div>No notes for this day.</div>
+          <div>No notes yet.</div>
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {threads.map((n) => {
-            const t = toEdm(n.created_at)
+            const isNew = unreadIds.has(n.id)
             return (
-              <div key={n.id} style={{ background: '#FFF', border: `1px solid ${COLORS.cardLine}`, borderRadius: 12, padding: 14 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+              <div key={n.id} style={{ background: '#FFF', border: `1px solid ${isNew ? COLORS.amber : COLORS.cardLine}`, borderRadius: 12, padding: 14 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
                   <span style={{ width: 8, height: 8, borderRadius: 999, background: colorMap[n.employee_id] }} />
                   <span style={{ fontWeight: 700, fontSize: 13 }}>{nameById[n.employee_id] || 'Unknown'}</span>
                   <NoteAuthorBadge author={n.author} />
-                  <span className="mono" style={{ fontSize: 12, color: COLORS.textFaint }}>{formatClockTime(t)}</span>
+                  <span className="mono" style={{ fontSize: 12, color: COLORS.textFaint }}>{stamp(n.created_at)}</span>
+                  {n.date !== todayStr(toEdm(n.created_at)) && <span style={{ fontSize: 12, color: COLORS.textMuted }}>for {dayOf(n.date)}</span>}
+                  {isNew && <span style={{ fontSize: 11, fontWeight: 700, color: COLORS.amber }}>New</span>}
                   <button onClick={() => deleteNote(n)} style={{ marginLeft: 'auto', background: 'transparent', border: 'none', color: COLORS.textFaint, display: 'flex', padding: 2 }}><Trash2 size={13} /></button>
                 </div>
                 <div style={{ fontSize: 14, lineHeight: 1.5, color: COLORS.slate, marginBottom: n.replies.length || replyingTo === n.id ? 10 : 0 }}>{n.text}</div>
@@ -2261,12 +2214,11 @@ function NotesTab({ employees, colorMap, unreadNotes, markNotesRead }) {
                 {n.replies.length > 0 && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginLeft: 14, paddingLeft: 12, borderLeft: `2px solid ${COLORS.cardLine}`, marginBottom: 10 }}>
                     {n.replies.map((r) => {
-                      const rt = toEdm(r.created_at)
                       return (
                         <div key={r.id}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 3 }}>
                             <NoteAuthorBadge author={r.author} />
-                            <span className="mono" style={{ fontSize: 11, color: COLORS.textFaint }}>{formatClockTime(rt)}</span>
+                            <span className="mono" style={{ fontSize: 11, color: COLORS.textFaint }}>{stamp(r.created_at)}</span>
                             <button onClick={() => deleteNote(r)} style={{ marginLeft: 'auto', background: 'transparent', border: 'none', color: COLORS.textFaint, display: 'flex', padding: 2 }}><Trash2 size={12} /></button>
                           </div>
                           <div style={{ fontSize: 13, lineHeight: 1.5, color: COLORS.slate }}>{r.text}</div>
@@ -2292,9 +2244,12 @@ function NotesTab({ employees, colorMap, unreadNotes, markNotesRead }) {
                     }}>Send</button>
                   </div>
                 ) : (
-                  <button onClick={() => { setReplyingTo(n.id); setReplyText('') }} style={{
-                    background: 'transparent', border: 'none', color: COLORS.textFaint, fontSize: 12, fontWeight: 700, padding: 0,
-                  }}>Reply</button>
+                  <div style={{ display: 'flex', gap: 14 }}>
+                    <button onClick={() => { setReplyingTo(n.id); setReplyText('') }} style={{
+                      background: 'transparent', border: 'none', color: COLORS.textFaint, fontSize: 12, fontWeight: 700, padding: 0,
+                    }}>Reply</button>
+                    {isNew && <button onClick={() => markNotesRead([n.id])} style={{ background: 'transparent', border: 'none', color: COLORS.teal, fontSize: 12, fontWeight: 700, padding: 0 }}>Mark as read</button>}
+                  </div>
                 )}
               </div>
             )
